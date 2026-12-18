@@ -1,0 +1,18 @@
+{
+  "name": "decline_shift",
+  "description": "Record that the person on this call cannot take the shift.",
+  "method": "POST",
+  "url": "https://YOUR-NGROK-DOMAIN/functions/decline_shift",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "reason": {
+        "type": "string",
+        "description": "Short reason they gave, or 'not given'"
+      }
+    },
+    "required": [
+      "reason"
+    ]
+  }
+}
