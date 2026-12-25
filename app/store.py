@@ -29,6 +29,8 @@ EMPTY_STATE = {
     "employee_locks": {},     # employee_id -> {"at", "reason"}; cleared by a supervisor
     "sms_outbox": [],         # every text sent (codes, confirmations); shown on the dashboard
     "security_alerts": [],    # inbound calls whose transcript contained a suspicious phrase
+    "extra_shifts": [],       # held halves created when a shift is split for a partial pickup
+    "swaps": [],              # completed shift swaps
 }
 
 
@@ -97,10 +99,14 @@ class Store:
 
     def shifts(self, state: Optional[dict] = None) -> list[Shift]:
         """The schedule as it stands now: base schedule plus call-offs and bookings."""
-        overrides = (state or self.snapshot())["shift_overrides"]
+        state = state or self.snapshot()
+        overrides = state["shift_overrides"]
         out = []
-        for sh in self._base_shifts:
+        for sh in self._base_shifts + [Shift(**e) for e in state["extra_shifts"]]:
             o = overrides.get(sh.id)
+            if o:  # start/end are stored as ISO text in the state file
+                o = {k: datetime.fromisoformat(v) if k in ("start", "end") and isinstance(v, str) else v
+                     for k, v in o.items()}
             out.append(sh.model_copy(update=o) if o else sh)
         return out
 

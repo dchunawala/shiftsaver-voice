@@ -2,7 +2,7 @@
 
 ## How to use this guide
 
-You will set up your laptop in seven steps, then build and prove three levels, each on a live, unscripted phone call. A tested starter codebase, **shift-saver.zip**, comes with this guide. It already implements Levels 1 and 2, with 57 passing tests, so you spend the internship connecting, testing and improving rather than staring at an empty folder.
+You will set up your laptop in seven steps, then build and prove three levels, each on a live, unscripted phone call. A tested starter codebase, **shift-saver.zip**, comes with this guide. It implements Levels 1, 2 and 3, with 71 passing tests, so you spend the internship connecting, testing and improving rather than staring at an empty folder.
 
 Work top to bottom. Every command is shown for **macOS** and for **Windows (PowerShell)** where they differ. Lines starting with `#` are comments; do not type them.
 
@@ -31,7 +31,7 @@ Work through the guide in this order. Do not skip ahead: each step relies on the
 | 2 | Accounts and costs | Before day 1 | GitHub, Retell and ngrok accounts exist |
 | 3 | Three-week plan | Before day 1 | The team knows who owns what |
 | 4 | Step 1: Install the tools on your laptop | Before day 1 | Every version check prints a number |
-| 5 | Step 2: Set up the project and run the tests | Before day 1 | `pytest -q` shows 57 passed |
+| 5 | Step 2: Set up the project and run the tests | Before day 1 | `pytest -q` shows 71 passed |
 | 6 | Step 3: Tour of the code | Before day 1 | You know what each file does |
 | 7 | Step 4: Run the whole loop locally, with no phone | Before day 1 | The simulator books a shift on the dashboard |
 | 8 | Step 5: Create the GitHub repository and push the code | Before day 1 | The code is on github.com, without `.env` |
@@ -49,7 +49,20 @@ Work through the guide in this order. Do not skip ahead: each step relies on the
 
 ## How the pieces fit
 
-![Retell handles the call; every decision is made in your Python backend](shiftsaver-architecture.png)
+![ShiftSaver Voice architecture](shiftsaver-architecture.png)
+
+*Diagram: Retell handles the call; every decision is made in your Python backend (ShiftSaver Voice architecture · 4 layers plus the ngrok tunnel)*
+
+Phones · Caregiver calls in; replacement staff are called\
+voice, both directions\
+Retell AI (cloud) · Phone number, speech-to-text, voice, LLM prompt · The mouth and ears: it decides nothing\
+custom functions + webhooks\
+create\_phone\_call API (outbound offers)\
+ngrok tunnel · public HTTPS to port 8000\
+Your laptop\
+Python backend (FastAPI, port 8000) · Custom functions: verify, get shift, log, accept, decline · Webhook: call\_ended moves the loop to the next person · ranking.py: hard rules, then weighted score + reason · verification.py: caller ID, ID + birth date, stated shift · service.py: one call at a time, booking, escalation · The brain: every decision is made and tested here\
+JSON files · staff.json, shifts.json · state.json: call-offs, calls\
+Streamlit dashboard
 
 During a call, Retell posts to your laptop through ngrok in two ways: custom functions (mid-call, must answer within about a second) and webhooks (after events such as a call ending). To phone a replacement, your backend calls Retell's API. The dashboard only reads from the backend.
 
@@ -59,19 +72,79 @@ Three more views of the same system: the network, caller verification, and the o
 
 ### Network
 
-![Every connection is opened from inside the laptop; nothing listens on the internet](shiftsaver-network.png)
+![Network diagram](shiftsaver-network.png)
+
+*Diagram: Every connection is opened from inside the laptop; nothing listens on the internet (Network diagram · hosts, addresses and ports)*
+
+Phone network\
+Internet\
+Your laptop\
+phone calls\
+HTTPS\
+tunnel, opened from the laptop\
+starts calls\
+texts (optional)\
+Caregiver and staff phones · ordinary calls to and from the Retell number\
+Retell AI · phone number, voice, LLM · API: api.retellai.com · posts signed requests\
+ngrok edge · your-name.ngrok-free.app · public HTTPS, port 443 · forwards into the tunnel\
+Twilio (optional) · API: api.twilio.com · one-time codes and · confirmation texts\
+FastAPI backend · 127.0.0.1:8000 (uvicorn) · checks X-Retell-Signature
 
 The laptop never accepts a connection from the internet. ngrok's agent opens the tunnel outward, and the backend opens its own HTTPS connections to Retell and Twilio. That is why it runs behind a home or campus firewall with no router changes, and why moving to GCP or AWS later only replaces the ngrok part.
 
 ### Caller verification
 
-![A call-off is logged only after every check passes, in code](shiftsaver-verification-flow.png)
+![Caller verification](shiftsaver-verification-flow.png)
+
+*Diagram: A call-off is logged only after every check passes, in code (Caller verification · app/verification.py)*
+
+no\
+yes\
+yes\
+yes\
+yes\
+no\
+no\
+no\
+yes\
+no\
+Caller gives employee ID, · date of birth and PIN\
+Is this employee ID locked · after earlier failures?\
+Do ID, date of birth and PIN · match an active employee?\
+Calling from the phone · number on file?\
+Caller states the shift: · is it really theirs?\
+Log the call-off · (only once per shift)\
+Text a confirmation to the · number on file; start dialling\
+Text a one-time code · to the number on file\
+Code read back right · within 5 minutes?\
+If a check fails · Count a failure for this call · and for this employee ID. · 2 in one call: lock the call. · 3 in 24 hours: lock the ID · until a supervisor unlocks it. · Locked: refuse politely and · alert the supervisor. · Nothing is logged. · Otherwise the agent asks · again, with the same words · whatever was wrong.\
+a check in Python
 
 Each dashed box is a check in Python; the LLM only relays what the caller says. With `otp: always` in `config/policy.yaml`, every caller goes through the one-time code, even from the right phone.
 
 ### Outbound call loop
 
-![One call at a time until someone says yes, or the supervisor is called](shiftsaver-outbound-loop.png)
+![Outbound call loop](shiftsaver-outbound-loop.png)
+
+*Diagram: One call at a time until someone says yes, or the supervisor is called (Outbound call loop · dispatch\_next in app/service.py)*
+
+yes\
+said yes (accept\_shift)\
+no\
+declined\
+voicemail\
+no answer\
+busy\
+dial failed\
+next call after\
+call\_ended\
+Call-off logged · shift marked open\
+Rank candidates · hard rules, then weighted score\
+Someone left, under 6 offers, · and 60+ minutes to the shift?\
+Call the next person · only numbers on the allowlist\
+What happened on the call? · (from the function or webhook)\
+FILLED · schedule updated; nobody else · is called; a repeat yes is safe\
+ESCALATED · phone the supervisor; · red banner on the · dashboard
 
 The next call starts only when Retell's `call_ended` webhook says the previous one is over, so two people are never offered the same shift at once. The limits (6 offers, 60 minutes) are in `config/policy.yaml`.
 
@@ -155,11 +228,13 @@ ngrok version
 code --version
 ```
 
+On Windows, `python3 --version` prints *Python was not found* even when Python installed correctly: that name opens a Microsoft Store shortcut. Use `python --version` or `py --version` instead, in a **new** PowerShell window opened after the install.
+
 In VS Code, install the **Python** extension by Microsoft (Extensions panel, search "Python").
 
 ## Step 2: Set up the project and run the tests
 
-Unzip the starter, create a virtual environment, install the packages, and confirm 57 tests pass. This takes about ten minutes.
+Unzip the starter, create a virtual environment, install the packages, and confirm 71 tests pass. This takes about ten minutes.
 
 If the `shift-saver` repository is already on GitHub (Step 5), clone it instead of unzipping, then continue from step 2 below:
 
@@ -183,8 +258,29 @@ source .venv/bin/activate
 # Windows
 cd C:\projects\shift-saver
 py -3.12 -m venv .venv
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 ```
+
+**Windows notes** (these trip up most first-time Windows users):
+
+- **Start the command with `.\`**: type `.\.venv\Scripts\Activate.ps1`. Without the `.\`, PowerShell says *The module ‘.venv’ could not be loaded*.
+- **Stay in the project folder**, the one that contains `app`, `scripts` and `requirements.txt`. Do not `cd` into `.venv`. If you are inside `.venv\Scripts`, go back with `cd ..\..`. Run `dir` to check where you are.
+- **If it says *running scripts is disabled on this system***, run this once, answer `Y`, then activate again:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+- **On a school or work laptop that blocks that command**, allow scripts for the current window only (repeat in each new window):
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+- **Avoid typos with Tab:** type `.\.v`, press **Tab**, type `\S`, press **Tab**, type `\Act`, press **Tab**, then **Enter**. PowerShell fills in the exact names.
+- **Use `python` or `py`, not `python3`.** On Windows, `python3` prints *Python was not found* even when Python is installed.
+- **Activate in every new window.** Each PowerShell window needs `.\.venv\Scripts\Activate.ps1` before any project command; the prompt must start with `(.venv)`.
+- **If `uvicorn`, `streamlit` or `pytest` is *not recognized***: activate first, then make sure the packages are installed with `pip install -r requirements.txt` (needed once after creating `.venv`). If it still fails, start the tool through Python: `python -m uvicorn app.main:app --reload --port 8000`, `python -m streamlit run dashboard/app.py`, `python -m pytest -q`. Check with `pip show uvicorn`; *Package(s) not found* means the install step did not run in this environment.
 
 Your prompt now starts with `(.venv)`. Activate it again every time you open a new terminal for this project.
 
@@ -203,7 +299,7 @@ python scripts/make_sample_data.py
 pytest -q
 ```
 
-Expected: `57 passed`. (A warning about `httpx` from the test client is harmless.)
+Expected: `71 passed`. (A warning about `httpx` from the test client is harmless.)
 
 5. Start the API and look at it:
 
@@ -234,7 +330,7 @@ The backend is about 700 lines of Python in seven files. Read them in the order 
 | `dashboard/app.py` | Streamlit supervisor dashboard, refreshing every 3 seconds. |
 | `scripts/simulate.py` | Pretends to be Retell so you can test the whole loop with no phone and no credit. |
 | `retell/` | Agent prompts and function definitions to paste into Retell. |
-| `tests/` | 57 pytest tests for ranking, verification, security, failure handling, speed and the full call flow. |
+| `tests/` | 71 pytest tests for ranking, verification, security, failure handling, speed, the full call flow and the Level 3 features. |
 
 **Custom functions vs webhooks.** Both are Retell making an HTTP POST to your laptop. A *custom function* happens during a call, when the LLM decides it needs your code ("check this employee ID"); Retell waits for your answer and the agent speaks it. A *webhook* is a notification after something happens (`call_started`, `call_ended`, `call_analyzed`); nobody is waiting on it. Your outbound loop moves to the next person when the `call_ended` webhook arrives.
 
@@ -248,7 +344,8 @@ The backend is about 700 lines of Python in seven files. Read them in the order 
 | `get_shift` | `POST /functions/get_shift` (the caller states date and start time; we never read it to them first) |
 | `log_call_off` | `POST /functions/log_call_off` (only after both checks pass; idempotent) |
 | `get_candidates` | `GET /api/shifts/{shift_id}/candidates` (used by people and the dashboard, not by the LLM) |
-| `book_shift` | `POST /functions/accept_shift` on the outbound agent, plus `decline_shift` |
+| `book_shift` | `POST /functions/accept_shift` on the outbound agent, plus `decline_shift` (optional `available_from` for a partial shift) |
+| Level 3 | `POST /functions/check_open_offer`, `accept_callback_offer`, `cancel_booking`, `swap_shifts` on the inbound agent |
 
 **The ranking, in one paragraph.** Stage 1 removes anyone who is inactive, the wrong role, missing a certification, on time off, already working that time, short of 8 hours' rest, or would pass the 60-hour hard cap in 7 days. Stage 2 scores everyone left from 0 to 1 on skill (unit familiarity and acuity), fatigue (hours in the last 24 and 48, days in a row, rest), overtime (headroom below 40 hours) and fairness (hours below their target, extra shifts picked up in 14 days). The weights come from `config/ranking.yaml`. Overtime uses a rolling 7-day window; say so in your presentation, because real payroll uses a fixed workweek.
 
@@ -256,11 +353,29 @@ The backend is about 700 lines of Python in seven files. Read them in the order 
 
 Three terminals, all in the project folder with `.venv` activated. Keep `RETELL_DRY_RUN=true` in `.env`: outbound calls are faked, and the simulator plays the part of Retell.
 
+In each of the three terminals, go to the project folder and activate the environment first:
+
+```bash
+# macOS
+cd ~/projects/shift-saver
+source .venv/bin/activate
+```
+
+```powershell
+# Windows (PowerShell)
+cd C:\projects\shift-saver
+.\.venv\Scripts\Activate.ps1
+```
+
+If you put the project somewhere else, change the path after `cd`. Your prompt then starts with `(.venv)`.
+
 **Terminal 1, the API:**
 
 ```bash
 uvicorn app.main:app --reload --port 8000
 ```
+
+If it says `uvicorn` is not recognized, the window is not activated or the packages are not installed: activate, run `pip install -r requirements.txt`, and try again, or use `python -m uvicorn app.main:app --reload --port 8000`.
 
 **Terminal 2, the dashboard:**
 
@@ -292,6 +407,23 @@ rm -rf data/state                     # Windows: Remove-Item -Recurse -Force dat
 ```
 
 Shift dates are worked out when the server starts, so **restart the API each morning**; otherwise "tomorrow" still means yesterday's tomorrow.
+
+### Optional: call the functions from Postman
+
+Postman lets you send the same requests Retell sends, with no phone and no ngrok. Keep `RETELL_VERIFY_SIGNATURE=false` (Postman cannot sign requests like Retell; you would get 401). Base URL: `http://127.0.0.1:8000`. Send each as **POST**, Body **raw / JSON**, using the **same `call_id`** for all three:
+
+```json
+POST /functions/verify_caller
+{"name":"verify_caller","call":{"call_id":"postman-1","from_number":"+15550100001"},"args":{"employee_id":"1001","date_of_birth":"1981-02-11","pin":"2357"}}
+
+POST /functions/get_shift
+{"name":"get_shift","call":{"call_id":"postman-1","from_number":"+15550100001"},"args":{"shift_date":"YYYY-MM-DD","start_time":"07:00"}}
+
+POST /functions/log_call_off
+{"name":"log_call_off","call":{"call_id":"postman-1","from_number":"+15550100001"},"args":{"reason":"sick"}}
+```
+
+Use tomorrow's date in `shift_date`. `from_number` must be Maria's phone in `staff.json` (`+15550100001` until you change it). Expected replies: `"verified": true`, then `"found": true`, then `"logged": true`. `GET /api/state` shows the result, and `GET /docs` lists every endpoint. Start a new test with a new `call_id`.
 
 ## Step 5: Create the GitHub repository and push the code
 
@@ -449,6 +581,45 @@ ngrok http --url=calm-otter-42.ngrok-free.app 8000
 
 From now on you run four terminals: API, dashboard, ngrok, and one free for commands.
 
+### Check that requests reach your app (not just ngrok)
+
+On the free plan, ngrok shows a warning page the first time a **browser** opens your address. The ngrok dashboard’s traffic list then shows status 200 with **ngrok Error 6024** and a duration of 0–1 ms: that is ngrok’s warning page, not your app. Click **Visit Site** in the browser, or test from the terminal, which skips the warning page:
+
+```bash
+curl https://YOUR-ADDRESS/health
+```
+
+It must print `{"status":"ok"}`, and the uvicorn window must show a new line ending in `"GET /health HTTP/1.1" 200 OK`. Retell’s requests never see the warning page.
+
+### If you run ngrok in Docker or Podman instead
+
+Use this if you cannot install the ngrok program (for example, on a managed work laptop). Two things change: the container reaches your laptop through a special host name instead of `localhost`, and the app must accept connections from outside `127.0.0.1`.
+
+**1. Start the app with `--host 0.0.0.0`** (window 1):
+
+```bash
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Without `--host 0.0.0.0`, the app only listens on `127.0.0.1` and the container cannot reach it: ngrok shows **502 Bad Gateway** or *connection refused*. This setting also makes the app reachable from other devices on your network; that is acceptable for testing because the Retell signature check rejects anything Retell did not sign.
+
+**2. Start ngrok in a container** (window 2), on one line, with your own authtoken and address:
+
+```bash
+# Docker (Docker Desktop)
+docker run -it -e NGROK_AUTHTOKEN=YOUR_TOKEN -p 4040:4040 ngrok/ngrok:latest http host.docker.internal:8000 --url=https://YOUR-ADDRESS
+
+# Podman
+podman run -it -e NGROK_AUTHTOKEN=YOUR_TOKEN -p 4040:4040 docker.io/ngrok/ngrok:latest http host.containers.internal:8000 --url=https://YOUR-ADDRESS
+```
+
+- The port at the end of the host name must be **8000**, the app’s port.
+- `-p 4040:4040` keeps the request viewer at http://127.0.0.1:4040 working.
+- The ngrok window should show **Session Status: online** and a **Forwarding** line pointing at `host.docker.internal:8000` (or `host.containers.internal:8000`).
+- Never paste or screenshot this command with your real token in it. If the token leaks, reset it in the ngrok dashboard under **Getting Started → Your Authtoken**.
+
+**3. Check it** with `curl https://YOUR-ADDRESS/health`, as above.
+
 ## Step 7: Retell account, phone number and first test call
 
 This step is the study guide's "one real phone call with an AI". Menu names in Retell's dashboard change from time to time; if one below has moved, look for the same word in the left-hand menu.
@@ -459,6 +630,17 @@ This step is the study guide's "one real phone call with an AI". Menu names in R
 4. **First agent:** create an agent from a template, keep the defaults, and press **Test** to talk to it in the browser.
 5. **First real call:** on the phone number's settings, set its inbound agent to that test agent. Call the number from your mobile. You should hear the agent answer.
 6. Open the call in **Call History**. Look at the transcript, the recording, the latency figures and the **disconnection reason**. You will use all four constantly.
+
+**Which agent goes on the phone number.** Each Retell number has two agent settings. Fill them in as you build the agents:
+
+| Number setting | Choose | When |
+| --- | --- | --- |
+| Inbound Call Agent | ShiftSaver Inbound | Step 9 (Level 1) |
+| Outbound Call Agent | ShiftSaver Outbound | Step 10 (Level 2). Leave it empty until then; never put the Inbound agent here. |
+
+The optional supervisor alert agent is **not** attached to the number; its ID goes only in `.env`.
+
+**Agent type.** Every ShiftSaver agent is a **Voice agent** (not Chat), type **Single prompt**, started with **Build from scratch**.
 
 Now delete or rename the template agent; you will build the real ones next.
 
@@ -477,7 +659,7 @@ source .venv/bin/activate
 ```powershell
 # Windows (PowerShell)
 cd C:\projects\shift-saver
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 ```
 
 | Terminal | Job | Command to start it |
@@ -515,6 +697,25 @@ python scripts/testkit.py preflight                       # should end with "Rea
 
 Her **PIN is 2357**. Other sample PINs used in the scripts: Emily Nguyen (S009) 1213, Maria Santos (S011) 5927, Tom Santos (S012) 8284. `python scripts/make_sample_data.py` prints them all; change one with `python scripts/testkit.py set-pin S001 1234`. Codes texted during tests are shown by `python scripts/testkit.py sms` while `SMS_PROVIDER=console`.
 
+**All sample logins.** The PIN is stored only as a one-way hash in `staff.json`, so it cannot be read back from the file; this table lists them. (Each sample PIN is the staff number × 2357, last four digits.) Check IDs and birth dates on your copy with `python scripts/testkit.py phones`.
+
+| Staff | Name | Employee ID | Date of birth | PIN |
+| --- | --- | --- | --- | --- |
+| S001 | Maria Lopez | 1001 | 1981-02-11 | 2357 |
+| S002 | James Carter | 1002 | 1982-03-12 | 4714 |
+| S003 | Aisha Khan | 1003 | 1983-04-13 | 7071 |
+| S004 | Robert Chen | 1004 | 1984-05-14 | 9428 |
+| S005 | Priya Patel | 1005 | 1985-06-15 | 1785 |
+| S006 | Daniel Okafor | 1006 | 1986-07-16 | 4142 |
+| S007 | Grace Kim | 1007 | 1987-08-17 | 6499 |
+| S008 | Luis Rivera | 1008 | 1988-09-18 | 8856 |
+| S009 | Emily Nguyen | 1009 | 1989-01-19 | 1213 |
+| S010 | Kevin Brooks | 1010 | 1990-02-10 | 3570 |
+| S011 | Maria Santos | 1011 | 1991-03-11 | 5927 |
+| S012 | Tom Santos (inactive) | 1012 | 1992-04-12 | 8284 |
+
+**Testing with friends, keeping the code private.** Run one copy on your own laptop and let friends take part by phone only: put their mobiles on staff with `set-phone`, add each with `allow`, and restart the app. They never see the code, `.env` or the dashboard. Keep the GitHub repository private and do not commit `data/staff.json` once it holds real phone numbers (check `git status`; leave it out with `git restore --staged data/staff.json`).
+
 ## Step 9: Level 1 (week 1), pick up the phone
 
 Goal: a caregiver calls in, is verified, confirms her shift, the call-off is logged and replacements are ranked on the dashboard. Nothing dials out yet, so keep `RETELL_DRY_RUN=true`.
@@ -530,6 +731,9 @@ python scripts/testkit.py set-phone S001 +17325550101
 - Paste the whole of `retell/inbound_prompt.md` into the prompt box. It uses Retell's `{{current_time_America/New_York}}` variable so the LLM can turn "tomorrow" into a date.
 - Pick a fast LLM and a natural voice. Faster models mean shorter pauses; compare latency in Call History.
 
+* **Who speaks first:** the agent, with the welcome message *“Maple Grove staffing line, this is Sam. Are you calling about a shift?”*
+* **Keep the built-in End Call function** (`end_call`) as it is, with Talk while waiting unticked. It lets the agent hang up. Do not rename it: custom functions are added separately (next step).
+
 **3. Add four custom functions (the fourth, verify\_code, is set up the same way).** For each of `verify_caller`, `get_shift` and `log_call_off`, open the matching file in `retell/functions/` and copy across:
 
 - **Name** and **Description**: exactly as in the file.
@@ -540,7 +744,20 @@ python scripts/testkit.py set-phone S001 +17325550101
 - **Timeout**: about 5 seconds. Your functions answer in milliseconds; a long timeout only hides problems.
 - Turn on the option that lets the agent say a short line while waiting (Retell calls it *Talk While Waiting*), for example "One moment while I check."
 
+Add each one with **+ Add → Custom Function** (not End Call or another built-in type). In the form: paste the parameters on the **JSON** tab; set **Execution mode** to **Wait for completion** (never *Run in background*); tick **Talk while waiting**, choose **Static Sentence**, and use:
+
+| Function | Talk while waiting sentence |
+| --- | --- |
+| `verify_caller` | One moment while I check that. |
+| `verify_code` | One moment while I check that code. |
+| `get_shift` | Let me find that shift. |
+| `log_call_off` | Let me record that for you. |
+
+Leave **Talk before running** and **Play typing sound** unticked. When you finish, the Functions list shows five: `end_call` plus these four. **Run a test** on `verify_caller` should appear in the ngrok request viewer; a reply with `"verified": false` is expected and proves Retell reaches your laptop.
+
 **4. Add the webhook.** In the agent's settings, set the webhook URL to `https://YOUR-DOMAIN.ngrok-free.app/webhooks/retell`. Transcripts reach the dashboard this way.
+
+The field is called **Agent Level Webhook URL**. Under **Webhook Events**, keep **Call started**, **Call ended** and **Call analyzed** ticked (Retell’s defaults) and leave the transcript and transfer events off. After a test call, the request viewer shows `POST /webhooks/retell` with status **204**, which means received.
 
 **5. Point the number at the agent.** On your phone number, set the inbound agent to `ShiftSaver Inbound`.
 
@@ -572,8 +789,39 @@ Goal: after the call-off, the system phones candidates in rank order, offers the
 - Prompt: paste `retell/outbound_prompt.md`. The `{{first_name}}`, `{{unit}}`, `{{shift_day}}`, `{{start_time}}` and `{{end_time}}` placeholders are filled per call by the backend.
 - Functions: add `accept_shift` and `decline_shift` from `retell/functions/`, set up exactly as in Level 1.
 - Webhook URL: the same `https://YOUR-DOMAIN.ngrok-free.app/webhooks/retell`. The loop depends on it.
-- Voicemail detection: turn it on. For now choose **hang up**; leaving a message is Level 3.
+- Voicemail detection: turn it on. Choose **hang up** for now; switching to **leave a message** is the Level 3 voicemail item (Step 11).
 - Copy the agent's ID into `.env` as `RETELL_OUTBOUND_AGENT_ID=agent_...`.
+
+Outbound agent settings in detail:
+
+- **Who speaks first:** the user. People answer "Hello?" and the prompt has the agent reply "Hi, is this {{first\_name}}?"
+- **Keep End Call** (`end_call`), Talk while waiting unticked.
+- **`accept_shift`:** URL `https://YOUR-ADDRESS/functions/accept_shift`, Wait for completion, Talk while waiting on with *"Let me book that for you."* Its parameters are empty: `{"type":"object","properties":{},"required":[]}`. If Retell refuses an empty list, add one optional text parameter `confirmation` ("What the person said to accept"); the app ignores it.
+- **`decline_shift`:** URL `https://YOUR-ADDRESS/functions/decline_shift`, Wait for completion, Talk while waiting **off** (the agent thanks them straight after).
+- **Webhook events:** Call started, Call ended, Call analyzed, as for the Inbound agent.
+- **Phone number:** set the number's **Outbound Call Agent** to ShiftSaver Outbound, and run `python scripts/testkit.py set-env RETELL_FROM_NUMBER +1YOURRETELLNUMBER`.
+
+**Test the outbound agent in the browser first.** The Test button starts a call the app did not place, so the agent knows no name or shift until you supply them. Without them it asks for “Sarah” and hangs up when you say no. Open **Variables & mocks** and add these variables, names without the braces:
+
+| Variable | Value |
+| --- | --- |
+| first\_name | Emily |
+| unit | Memory Care |
+| role | CNA |
+| shift\_day | Friday, December 25 |
+| start\_time | 7:00 AM |
+| end\_time | 3:00 PM |
+
+Then add mock responses so “yes” and “no” work in the browser:
+
+| Function | Mock response |
+| --- | --- |
+| accept\_shift | `{"booked": true, "say": "You're booked for Memory Care, Friday 7:00 AM to 3:00 PM. Thank you!"}` |
+| decline\_shift | `{"recorded": true, "say": "No problem at all, thanks for letting me know."}` |
+
+Mocks affect only the Test panel; calls placed by the app always use the real functions. Without a mock, “yes” gets “I can’t find the shift offer for this call”: the app is correctly refusing to book a call it did not place.
+
+**Where the agent ID is.** It starts with `agent_` and sits under the agent’s name, and at the end of the agent page’s address after `/agents/`. Copy the Outbound agent’s ID, not the Inbound one.
 
 **2. Optional supervisor agent.** A third tiny agent with `retell/supervisor_prompt.md`. Put its ID in `RETELL_SUPERVISOR_AGENT_ID` and the supervisor's test phone in `SUPERVISOR_PHONE`. Without it, escalations still show on the dashboard but nobody is phoned.
 
@@ -583,6 +831,25 @@ Goal: after the call-off, the system phones candidates in rank order, offers the
 - **Solo test:** set `DIAL_REDIRECT_TO=+1YOURNUMBER` and every outbound call rings your phone. Use a second phone for the inbound call.
 
 Either way, list every number that may be dialled in `ALLOWED_DIAL_NUMBERS` (comma separated, including `SUPERVISOR_PHONE`). The code refuses all others and moves on to the next candidate.
+
+**Two phones (recommended).** Phone A plays the caller and phone B plays every candidate and the supervisor. Put phone A’s number on Maria Lopez (S001) in `data/staff.json`, so she is verified without a code, and point every dialling setting at phone B:
+
+```bash
+DIAL_REDIRECT_TO=+1PHONEB
+ALLOWED_DIAL_NUMBERS=+1PHONEB
+SUPERVISOR_PHONE=+1PHONEB
+SUPERVISOR_CALLBACK_NUMBER=+1PHONEB
+```
+
+Call in from phone A; phone B rings as each candidate in turn. Calling in as anyone other than Maria from phone A triggers the code check, which is expected.
+
+**Testing alone with one phone.** The first candidate is dialled seconds after the call-off is logged, while you are still on the inbound call, so your phone would be busy and the system would skip to the next person. Instead, put your mobile on Emily (S009) and allow it, set Maria (S001) back to another number, and log the call-off without phoning in:
+
+```bash
+python scripts/simulate.py inbound
+```
+
+Your phone then rings as candidate 1. In live mode use only the `inbound` command: the `answer` commands fake call results.
 
 **4. Go live.** Switch off dry run, then restart from a clean state:
 
@@ -601,6 +868,20 @@ python scripts/testkit.py preflight
 3. Candidate 2's phone rings. Let it go to voicemail.
 4. Candidate 3's phone rings. Ask a question ("Which unit?"), then say yes. The agent confirms the booking.
 5. The dashboard shows the call-off as FILLED, three calls with outcomes `declined`, `voicemail`, `accepted`, and their transcripts.
+
+**Call-offs you can test.** With the sample data only these staff have an upcoming shift. “Tomorrow” means the day after you started the app, so restarting after midnight moves every shift forward a day.
+
+| Caller | Employee ID | Date of birth | PIN | Shift to cancel |
+| --- | --- | --- | --- | --- |
+| Maria Lopez | 1001 | 1981-02-11 | 2357 | Tomorrow 7:00 AM–3:00 PM, Memory Care |
+| Grace Kim | 1007 | 1987-08-17 | 6499 | Tomorrow 7:00 AM–3:00 PM, Assisted Living |
+| Priya Patel | 1005 | 1985-06-15 | 1785 | In 2 days, 7:00 AM–3:00 PM, Skilled Nursing (LPN) |
+| Maria Santos | 1011 | 1991-03-11 | 5927 | In 2 days, 7:00 AM–3:00 PM, Memory Care |
+| Maria Lopez | 1001 | 1981-02-11 | 2357 | In 3 days, 7:00 AM–3:00 PM, Memory Care |
+
+Everyone else, such as James Carter, has no upcoming shift. To test one of them, stop the app, change a future shift’s `assigned_staff_id` in `data/shifts.json` (for example SH040 from `S001` to `S002`), save, and start the app without `reset`. Someone who has just accepted a shift appears under **Excluded** on the next call-off for the same time.
+
+**When someone says no.** The app records the decline and dials the next person straight away. After the last person, after 6 offers, or within 60 minutes of the shift start, it stops and escalates: a red banner on the dashboard, plus a call to `SUPERVISOR_PHONE` if a supervisor agent is set up. No answer and voicemail count as no.
 
 **Level 2 is done when all of these pass on live calls:**
 
@@ -627,6 +908,8 @@ Only start Level 3 once Level 2 passes twice in a row. Each item below is a smal
 | Partial shift ("I can come at three") | Let `decline_shift` take an optional `available_from` time. If set, split the open shift into two `Shift` records (07:00–15:00 becomes 07:00–11:00 open and 11:00–15:00 held for this person), then rank only the uncovered part. | `app/models.py`, `app/service.py` |
 | Retry later | When the list runs out, call `no_answer` people once more before escalating, if time allows. | `dispatch_next` in `app/service.py` |
 
+**Status: all six are implemented** and covered by `tests/test_stretch.py`. Policy knobs live under `dispatch:` in `config/policy.yaml` (`retry_no_answer`, `cancel_cutoff_hours`, `swap_cutoff_hours`, `partial_min_hours`). New Retell functions: `check_open_offer`, `accept_callback_offer`, `cancel_booking`, `swap_shifts` (JSON in `retell/functions/`), and `decline_shift` now takes `available_from`. Voicemail "leave a message" is still a manual Retell agent setting. Notes: a swap executes immediately and texts both people (the colleague's consent is implied, not asked), and with retry on, the no-answer flow makes one extra pass before escalating.
+
 For every case, write the pytest test first (copy the style of `tests/test_flow.py`), make it pass with the simulator, and only then try it on a live call.
 
 ## Step 12: Testing plan
@@ -637,7 +920,7 @@ Testing runs in five layers, from cheap and fast to slow and real. A change only
 
 | Layer | What it proves | Tool | When to run | Time |
 | --- | --- | --- | --- | --- |
-| 1. Automated tests | Ranking, verification, booking and failure logic are correct | `pytest` (57 tests) | Before every commit | 1 second |
+| 1. Automated tests | Ranking, verification, booking and failure logic are correct | `pytest` (71 tests) | Before every commit | 1 second |
 | 2. Simulator | The whole loop works end to end through the real API | `scripts/simulate.py` | Before every merge, and each morning | 2 minutes |
 | 3. Retell browser test | Prompt and functions are wired correctly | **Test** button in the Retell agent | After every prompt or function change | 3 minutes |
 | 4. Live phone tests | The real system works on real phones | Test cases L1, L2, L3 below | Daily during each level | 20–40 minutes |
@@ -645,7 +928,7 @@ Testing runs in five layers, from cheap and fast to slow and real. A change only
 
 ### Layer 1: Automated tests
 
-The starter project has 57 tests in seven files; together they exercise 92% of the backend code. The seventh file, tests/test\_hardening.py (14 tests), covers the security defences: PIN, one-time code, cross-call lockout, confirmation text and transcript alerts.
+The project has 71 tests in eight files. The first seven (57 tests) exercise 92% of the backend code; the eighth, `tests/test_stretch.py` (14 tests), covers Level 3. The seventh file, tests/test\_hardening.py (14 tests), covers the security defences: PIN, one-time code, cross-call lockout, confirmation text and transcript alerts.
 
 | File | Tests | What it covers |
 | --- | --- | --- |
@@ -654,6 +937,7 @@ The starter project has 57 tests in seven files; together they exercise 92% of t
 | `tests/test_security.py` | 11 | Guessing employee IDs, identical failure messages, former employee, shared household phone, a colleague's shift, verification not carried to another call, date and phone formats, unknown function, unsigned requests, numbers outside the allowlist |
 | `tests/test_resilience.py` | 6 | Failed dial moves on, skipping a missing webhook, no second call while one is live, escalation when the shift starts too soon, state survives a restart, a late yes after the shift is filled |
 | `tests/test_flow.py` | 7 | Only the top candidate is dialled, logging twice, decline then voicemail then yes, duplicate webhooks, accepting twice, list exhausted, a second call about the same shift hears "already recorded" |
+| `tests/test_stretch.py` | 14 | Callback after voicemail, callback refused when unverified or already filled, cancel before and after the cut-off, cancelling someone else's shift, partial split and re-ranking, unusable partial time, giving back a held half, swap success and refusal, swap by an unverified caller, retry of no-answer people, decliners never re-called |
 | `tests/test_latency.py` | 2 | Mid-call functions answer under 150 ms (95th percentile); logging a call-off never waits for a dial |
 
 Commands:
@@ -728,16 +1012,25 @@ One person plays the caller and one watches the ngrok inspector and the dashboar
 | L2-14 | Check the dashboard after each call | Transcript and outcome appear within a minute |
 | L2-15 | Full run twice in a row without restarting | Both work |
 
-**Level 3 (only for the items you build)**
+**Level 3 (stretch; all six are built)**
+
+The full scripts are in `testing/LIVE_TESTS_MULTI_PHONE.md` and `testing/LIVE_TESTS_SINGLE_PHONE.md` (L3-01 to L3-13). Summary:
 
 | ID | Scenario | Expected result |
 | --- | --- | --- |
 | L3-01 | Voicemail with message | Message names the unit and day and asks for a callback; next candidate called |
 | L3-02 | Callback within the hour, shift still open | Caller verified, offered the shift, booked |
-| L3-03 | Callback after the shift was filled | Thanked; told it is covered |
-| L3-04 | Booked person calls to cancel, before the cut-off | Booking removed; loop resumes from the next candidate |
-| L3-05 | Booked person calls to cancel, after the cut-off | Supervisor escalation; booking kept |
-| L3-06 | Partial shift accepted | Open part re-ranked and offered |
+| L3-03 | Callback after the shift was filled | Told it is covered; nothing booked |
+| L3-04 | Callback without passing verification | Nothing booked, nothing disclosed |
+| L3-05 | Booked person calls to cancel, before the cut-off | Booking removed; offer `withdrawn`; loop resumes from the next candidate |
+| L3-06 | Booked person calls to cancel, after the cut-off | Supervisor escalation; booking kept |
+| L3-07 | Cancelling someone else's booking | Refused; booking untouched |
+| L3-08 | Partial shift accepted | Shift split; open part re-ranked and offered |
+| L3-09 | Partial time too small | Plain decline; full shift offered on |
+| L3-10 | Shift swap | Both shifts exchanged; both people texted |
+| L3-11 | Swap that breaks a rule | Generic refusal, no reason given; schedule unchanged |
+| L3-12 | Swap by an unverified caller | Refused |
+| L3-13 | Nobody answers | No-answer people retried once before escalation |
 
 ### Speed (latency)
 
@@ -1050,7 +1343,7 @@ The outbound agent should open like this:
 
 - Candidate 1: "I can't do seven, but I could come in at three."
 - Agent: thanks her and records it as a decline.
-- Check: outcome `declined` with a reason mentioning three o'clock; Candidate 2's phone rings. (Booking part of a shift is Level 3.)
+- Check: outcome `declined` with a reason mentioning three o'clock; Candidate 2's phone rings. (A usable partial time, which splits and books, is Level 3: L3-08.)
 
 **L2-10 Yes, then the line drops**
 
@@ -1092,7 +1385,7 @@ The outbound agent should open like this:
 
 ### Level 3 scripts
 
-Use these only for the items you build. The agent lines assume the prompt changes described in the Level 3 table.
+The Level 3 features are built and the prompts in `retell/` already include their branches. L3-01 to L3-06 are scripted below; L3-07 to L3-13 (cancel someone else's shift, small partial, swap, retry) are in the `testing/` files.
 
 **L3-01 Voicemail with a message**
 
@@ -1194,7 +1487,7 @@ Plan a 15-minute slot: about 10 minutes of talk built around a 4-minute live cal
 | 5.5–7.5 | How it works | The architecture diagram above. "Retell is the mouth and ears; Python is the brain." |
 | 7.5–10 | The two hard decisions | The ranked list with reason strings and the excluded list; the verification policy and the "skip the checks" attack failing. Mention the test count. |
 | 10–11.5 | Results and limits | What passed on live calls, measured latency, what is simplified (rolling 7-day OT, JSON files, one community). |
-| 11.5–12.5 | Next steps | Level 3 items not built, hosting on GCP or AWS, a real scheduling system as the data source. |
+| 11.5–12.5 | Next steps | Level 3 follow-ups (colleague consent for swaps, a fixed payroll workweek), hosting on GCP or AWS, a real scheduling system as the data source. |
 | 12.5–15 | Questions | Keep the dashboard open to answer from it. |
 
 **Demo runbook** (rehearse it in full the day before, in the same room if possible):
@@ -1217,11 +1510,27 @@ Most problems are one of three things: the API is not running, the tunnel is not
 | Symptom | Likely cause and fix |
 | --- | --- |
 | `python` is not recognised (Windows) | Use `py`, or reinstall Python with **Add python.exe to PATH** ticked. |
-| `Activate.ps1 cannot be loaded` | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once. |
+| `Activate.ps1 cannot be loaded` because running scripts is disabled | Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once and answer Y. If the laptop blocks it, run Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass in each new window. |
+| `The module '.venv' could not be loaded` | The command is missing the dot and backslash at the start. Run `.\.venv\Scripts\Activate.ps1`. |
+| `.\.venv\Scripts\Activate.ps1 is not recognized` | Check the spelling (Scripts, Activate), or use Tab to fill it in. Then check you are in the project folder: `dir` must list requirements.txt and .venv. If you are inside .venv\\Scripts, run `cd ..\..`. If .venv is missing, run `py -3.12 -m venv .venv`. |
+| `Python was not found` after typing python3 (Windows) | Use `python` or `py` instead, in a new PowerShell window. To stop the Store message, turn off the python.exe and python3.exe aliases under Settings, Apps, Advanced app settings, App execution aliases. |
 | `ModuleNotFoundError` | The virtual environment is not active. Run the activate command again; the prompt must show `(.venv)`. |
+| `The term 'uvicorn' is not recognized` (or streamlit, pytest) | Activate the environment in this window (prompt shows (.venv)), then run `pip install -r requirements.txt`. If it still fails, use `python -m uvicorn app.main:app --reload --port 8000` (and `python -m streamlit`, `python -m pytest`). |
 | Port 8000 already in use | Another uvicorn is still running. Close it, or use `--port 8001` (and point ngrok at 8001). |
+| ngrok traffic list shows `ngrok Error 6024` | That is ngrok’s free-plan browser warning page, not your app. Click Visit Site, or test with `curl https://YOUR-ADDRESS/health`. Retell’s requests are not affected. |
+| 502 Bad Gateway or connection refused, with ngrok in Docker or Podman | Restart the app with `uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`, and check the ngrok command forwards to port 8000 (host.docker.internal:8000, or host.containers.internal:8000 for Podman). |
 | Agent goes silent, then says something went wrong | The function call failed. Check ngrok is running, the URL in Retell matches your domain, and the inspector at http://127.0.0.1:4040 shows the request. |
 | Every request gets 401 Invalid Retell signature | `RETELL_API_KEY` in `.env` is not the key Retell signs with. Fix the key; set `RETELL_VERIFY_SIGNATURE=false` only while debugging. |
+| Retell Test panel: the outbound agent asks “Hi, is this Sarah?” and hangs up when you say no | The dynamic variables are empty, so the agent guessed a name and treated you as the wrong person. Fill them in under Variables & mocks (Step 10), then start a new test. |
+| Retell Test panel: after “yes”, the agent says “I can’t find the shift offer for this call” | Expected. The app books only calls it placed itself, and the Test button’s call was not placed by the app. Add a mock response for accept\_shift under Variables & mocks, or test with a live call. |
+| Webhooks show 401 Unauthorized several times in a row, and functions show Error in Retell | RETELL\_VERIFY\_SIGNATURE=true but the key in .env cannot check Retell’s signature. The repeats are Retell retrying one webhook. Set it to false, restart, and fix RETELL\_API\_KEY before turning it back on. |
+| Every outbound offer shows dial\_failed and the dashboard escalates at once: “No eligible candidates left on the list” | Each dial failed, so the app worked through the whole list in about a second. The reason is in the Outbound calls detail column and in the uvicorn log line “Dial failed for S009: ...”. |
+| dial\_failed detail: Error code 404, item +1... not found in phone-number | RETELL\_API\_KEY belongs to a different Retell login, or is an old key. In Retell, open API Keys (Search & create, type API), copy a key from the account that owns the number, put it in .env, reset and restart. |
+| dial\_failed detail: ... is not in ALLOWED\_DIAL\_NUMBERS, or DIAL\_REDIRECT\_TO holds a word | DIAL\_REDIRECT\_TO and ALLOWED\_DIAL\_NUMBERS must both be phone numbers in +1 format, with no spaces. A typo such as DIAL\_REDIRECT\_TO=reset blocks every call. |
+| The uvicorn log fills with GET /api/state, /api/staff and /api/shifts every few seconds | That is the dashboard refreshing itself every 3 seconds. It is harmless and costs nothing. Close the dashboard tab to stop it, or raise run\_every=3 in dashboard/app.py. |
+| A staff member calls in and the agent asks for a 6-digit code | Expected when the caller ID is not that person’s number on file. With SMS\_PROVIDER=console nothing is texted: read the code under Text messages on the dashboard, or run python scripts/testkit.py sms. It expires after 5 minutes. |
+| A call-off as some staff member finds no shift to cancel | That person has no upcoming shift. Use one from the table “Call-offs you can test” in Step 10, or reassign a future shift to them in data/shifts.json and restart the app. |
+| Mac terminal: .zshrc:export:40: not valid in this context | Harmless, and unrelated to the project. A path in \~/.zshrc contains a space without quotes. Wrap it in double quotes: export PATH="...:$PATH". |
 | Correct ID, date of birth and PIN, still not verified | Caller ID does not match the phone in `staff.json`. Check the E.164 format (`+1` and ten digits). The reason is logged under `verifications` in `data/state/state.json`. |
 | "I couldn't find that shift" | The LLM sent the wrong date, or the server was started yesterday. Check the `get_shift` arguments in the inspector; restart the API each morning. |
 | No outbound call is placed | `RETELL_DRY_RUN` is still `true`, `RETELL_OUTBOUND_AGENT_ID` is empty, or the number is not in `ALLOWED_DIAL_NUMBERS` (the log says `not in ALLOWED_DIAL_NUMBERS`). |

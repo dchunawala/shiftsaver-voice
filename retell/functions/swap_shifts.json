@@ -1,0 +1,38 @@
+{
+  "name": "swap_shifts",
+  "description": "Swap one of the verified caller's shifts with a colleague's shift.",
+  "method": "POST",
+  "url": "https://YOUR-NGROK-DOMAIN/functions/swap_shifts",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "my_shift_date": {
+        "type": "string",
+        "description": "YYYY-MM-DD"
+      },
+      "my_start_time": {
+        "type": "string",
+        "description": "HH:MM, 24-hour"
+      },
+      "other_employee_id": {
+        "type": "string",
+        "description": "Colleague's employee ID"
+      },
+      "other_shift_date": {
+        "type": "string",
+        "description": "YYYY-MM-DD"
+      },
+      "other_start_time": {
+        "type": "string",
+        "description": "HH:MM, 24-hour"
+      }
+    },
+    "required": [
+      "my_shift_date",
+      "my_start_time",
+      "other_employee_id",
+      "other_shift_date",
+      "other_start_time"
+    ]
+  }
+}

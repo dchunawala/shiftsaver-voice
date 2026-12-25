@@ -6,16 +6,20 @@ so these functions only read and write the local state file. Anything slow,
 such as dialling the next person, runs after the response has been sent.
 """
 import logging
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from typing import Callable, Optional
 
 from . import verification as vf
 from .models import Shift
-from .ranking import rank_candidates
+from .ranking import hard_constraint_failure, rank_candidates
 from .security import suspicious_phrases
 from .store import Store, new_id
 
 log = logging.getLogger("shiftsaver.service")
+
+
+def _hours(n: float) -> timedelta:
+    return timedelta(hours=n)
 
 # Retell disconnection_reason -> our outcome label when nobody accepted or declined
 NO_DECISION_OUTCOMES = {
@@ -147,17 +151,7 @@ class ShiftService:
                 return {"logged": True, "calloff_id": existing["id"],
                         "say": "That call-off is already recorded. We are finding cover now."}, None
             shift = self.store.shift_by_id(shift_id, state)
-            ranked, excluded = rank_candidates(shift, self.store.staff, self.store.shifts(state), now, self.cfg,
-                                               pickups=self.store.pickup_times(state), anchor=self.store.anchor)
-            cid = new_id("co")
-            state["calloffs"][cid] = {
-                "id": cid, "shift_id": shift_id, "called_off_by": s["staff_id"], "reason": reason,
-                "inbound_call_id": call.get("call_id"), "logged_at": now.isoformat(), "status": "open",
-                "ranked": [c.model_dump() for c in ranked], "excluded": [e.model_dump() for e in excluded],
-                "next_index": 0, "offer_call_ids": [], "dialing": False,
-                "filled_by": None, "filled_at": None,
-            }
-            state["shift_overrides"][shift_id] = {"status": "open"}
+            cid = self._new_calloff(state, shift, s["staff_id"], reason, call.get("call_id"), now)
             person = self.store.staff_by_id(s["staff_id"])
         if self.policy["verification"].get("confirm_by_sms"):
             self._text(person.phone, f"Maple Grove staffing: your {shift.unit} shift on {shift.start:%a %b %d} at "
@@ -166,6 +160,21 @@ class ShiftService:
         return {"logged": True, "calloff_id": cid,
                 "say": "Thank you. Your call-off is recorded and we're already finding cover. "
                        "You don't need to call anyone else. Feel better."}, cid
+
+    def _new_calloff(self, state: dict, shift: Shift, staff_id: str, reason: str,
+                     inbound_call_id: Optional[str], now: datetime) -> str:
+        ranked, excluded = rank_candidates(shift, self.store.staff, self.store.shifts(state), now, self.cfg,
+                                           pickups=self.store.pickup_times(state), anchor=self.store.anchor)
+        cid = new_id("co")
+        state["calloffs"][cid] = {
+            "id": cid, "shift_id": shift.id, "called_off_by": staff_id, "reason": reason,
+            "inbound_call_id": inbound_call_id, "logged_at": now.isoformat(), "status": "open",
+            "ranked": [c.model_dump() for c in ranked], "excluded": [e.model_dump() for e in excluded],
+            "next_index": 0, "offer_call_ids": [], "dialing": False,
+            "filled_by": None, "filled_at": None,
+        }
+        state["shift_overrides"].setdefault(shift.id, {}).update(status="open")
+        return cid
 
     # =================================================================== outbound
     def dispatch_next(self, calloff_id: str) -> Optional[str]:
@@ -181,6 +190,12 @@ class ShiftService:
             shift = self.store.shift_by_id(co["shift_id"], state)
             minutes_left = (shift.start - now).total_seconds() / 60
             reason = None
+            if (co["next_index"] >= len(co["ranked"]) and disp.get("retry_no_answer", True)
+                    and not co.get("retry_done") and minutes_left >= disp["escalate_minutes_before_shift"]):
+                retry = self._retry_candidates(state, co)
+                if retry:  # one more go at people who simply did not pick up
+                    co["ranked"] += retry
+                    co["retry_done"] = True
             if co["next_index"] >= len(co["ranked"]):
                 reason = "No eligible candidates left on the list"
             elif co["next_index"] >= disp["max_offers_per_calloff"]:
@@ -225,6 +240,24 @@ class ShiftService:
             return self.dispatch_next(calloff_id)  # move straight on to the next person
         return call_id
 
+    @staticmethod
+    def _retry_candidates(state: dict, co: dict) -> list[dict]:
+        """People whose every offer on this call-off ended in no answer or busy, best-ranked first."""
+        outcomes: dict[str, set] = {}
+        for cid in co["offer_call_ids"]:
+            o = state["offers"][cid]
+            outcomes.setdefault(o["staff_id"], set()).add(o["outcome"])
+        return [dict(c, reason="Retry: did not answer earlier. " + c["reason"]) for c in co["ranked"]
+                if outcomes.get(c["staff_id"]) and outcomes[c["staff_id"]] <= {"no_answer", "busy"}]
+
+    def _book(self, state: dict, offer: dict, co: dict, now: datetime, detail: str = "") -> None:
+        offer["outcome"] = "accepted"
+        if detail:
+            offer["detail"] = detail
+        co.update(status="filled", filled_by=offer["staff_id"], filled_at=now.isoformat())
+        state["shift_overrides"].setdefault(co["shift_id"], {}).update(
+            assigned_staff_id=offer["staff_id"], status="filled")
+
     def accept_shift(self, call: dict) -> dict:
         now = self.clock()
         call_id = call.get("call_id")
@@ -239,18 +272,22 @@ class ShiftService:
                 offer["outcome"] = "too_late"
                 return {"booked": False, "say": "Thank you so much, but that shift has just been covered. "
                                                 "We'll keep you in mind next time."}
-            offer["outcome"] = "accepted"
-            co.update(status="filled", filled_by=offer["staff_id"], filled_at=now.isoformat())
-            state["shift_overrides"][co["shift_id"]] = {"assigned_staff_id": offer["staff_id"], "status": "filled"}
+            self._book(state, offer, co, now)
         shift = self.store.shift_by_id(co["shift_id"])
         return {"booked": True, "say": f"You're booked for {shift.unit}, {shift.start:%A} "
                                        f"{shift.start:%I:%M %p} to {shift.end:%I:%M %p}. Thank you!"}
 
-    def decline_shift(self, call: dict, reason: str) -> dict:
+    def decline_shift(self, call: dict, reason: str, available_from: str = "") -> dict:
+        if available_from.strip():
+            partial = self._take_partial(call, available_from.strip())
+            if partial:
+                return partial
         with self.store.transaction() as state:
             offer = state["offers"].get(call.get("call_id"))
             if offer and offer["outcome"] == "pending":
-                offer.update(outcome="declined", detail=reason)
+                offer.update(outcome="declined",
+                             detail=reason + (f" (offered from {available_from}, could not be used)"
+                                              if available_from.strip() else ""))
         # The next call is placed when Retell tells us this call has ended (see handle_webhook).
         return {"recorded": True, "say": "No problem at all, thanks for letting me know. Have a good day."}
 
@@ -319,3 +356,186 @@ class ShiftService:
         with self.store.transaction() as state:
             state["escalations"].append(rec)
         log.warning("ESCALATION: %s", reason)
+
+    # =================================================================== stretch: partial shift
+    def _take_partial(self, call: dict, available_from: str) -> Optional[dict]:
+        """"I can come at three": split the open shift, hold the second half for this person and
+        rank only the uncovered first half. Returns None if the split is not possible (plain decline)."""
+        now = self.clock()
+        try:
+            h, m = available_from.split(":")
+            at = time(int(h), int(m))
+        except ValueError:
+            return None
+        min_hours = self.policy["dispatch"].get("partial_min_hours", 2)
+        with self.store.transaction() as state:
+            offer = state["offers"].get(call.get("call_id"))
+            if not offer or offer["outcome"] != "pending":
+                return None
+            co = state["calloffs"][offer["calloff_id"]]
+            shift = self.store.shift_by_id(co["shift_id"], state)
+            if co["status"] != "open" or not shift:
+                return None
+            split = next((dt for dt in (datetime.combine(d, at, shift.start.tzinfo)
+                                        for d in sorted({shift.start.date(), shift.end.date()}))
+                          if shift.start < dt < shift.end), None)
+            if (not split or (split - shift.start).total_seconds() / 3600 < min_hours
+                    or (shift.end - split).total_seconds() / 3600 < min_hours):
+                return None
+            person = self.store.staff_by_id(offer["staff_id"])
+            n = sum(1 for e in state["extra_shifts"] if e.get("parent_id") == shift.id) + 1
+            held = shift.model_copy(update={"id": f"{shift.id}-P{n}", "start": split, "status": "filled",
+                                            "assigned_staff_id": None, "parent_id": shift.id})
+            if hard_constraint_failure(held, person, self.store.shifts(state), self.cfg, self.store.anchor):
+                return None
+            held = held.model_copy(update={"assigned_staff_id": person.id})
+            state["extra_shifts"].append(held.model_dump(mode="json"))
+            state["shift_overrides"].setdefault(shift.id, {}).update(end=split.isoformat(), status="open")
+            offer.update(outcome="partial", detail=f"takes {split:%H:%M}-{held.end:%H:%M}")
+            open_part = self.store.shift_by_id(shift.id, state)
+            ranked, excluded = rank_candidates(open_part, self.store.staff, self.store.shifts(state), now,
+                                               self.cfg, pickups=self.store.pickup_times(state),
+                                               anchor=self.store.anchor)
+            asked = {state["offers"][c]["staff_id"] for c in co["offer_call_ids"]}
+            co.update(ranked=[c.model_dump() for c in ranked if c.staff_id not in asked],
+                      excluded=[e.model_dump() for e in excluded], next_index=0, retry_done=False)
+        # the call ending triggers the next call, now for the uncovered first half only
+        return {"recorded": True, "partial_booked": True,
+                "say": f"Thank you! I've booked you from {split:%I:%M %p} to {held.end:%I:%M %p}. "
+                       f"We'll find someone for the earlier hours."}
+
+    # =================================================================== stretch: callback an hour later
+    def _identified(self, state: dict, call: dict) -> Optional[dict]:
+        s = self._session(state, call)
+        return s if s["status"] in ("identity_ok", "verified") else None
+
+    def _callback_offer(self, state: dict, staff_id: str) -> Optional[tuple[dict, dict]]:
+        """The newest offer this person missed (voicemail or no answer) whose call-off is still open."""
+        found = []
+        for o in state["offers"].values():
+            co = state["calloffs"].get(o["calloff_id"])
+            if o["staff_id"] == staff_id and o["outcome"] in ("voicemail", "no_answer") and co \
+                    and co["status"] == "open":
+                found.append((o, co))
+        return max(found, key=lambda t: t[0]["placed_at"]) if found else None
+
+    def check_open_offer(self, call: dict) -> dict:
+        now = self.clock()
+        with self.store.transaction() as state:
+            if not self._identified(state, call):
+                return {"found": False, "say": "I need to verify your identity first."}
+            hit = self._callback_offer(state, self._session(state, call)["staff_id"])
+            shift = self.store.shift_by_id(hit[1]["shift_id"], state) if hit else None
+        if not hit or shift.start <= now or shift.status != "open":
+            return {"found": False, "say": "I don't see an open shift offer for you right now."}
+        return {"found": True, "unit": shift.unit, "date": f"{shift.start:%A, %B %d}",
+                "start": f"{shift.start:%I:%M %p}", "end": f"{shift.end:%I:%M %p}",
+                "next_step": "Tell them in one sentence about this open shift and ask if they want it. "
+                             "Only if they clearly say yes, call accept_callback_offer."}
+
+    def accept_callback_offer(self, call: dict) -> dict:
+        now = self.clock()
+        with self.store.transaction() as state:
+            s = self._identified(state, call)
+            if not s:
+                return {"booked": False, "say": "I need to verify your identity first."}
+            hit = self._callback_offer(state, s["staff_id"])
+            if not hit:
+                return {"booked": False, "say": "I'm sorry, that shift has been covered or is no longer open."}
+            offer, co = hit
+            shift = self.store.shift_by_id(co["shift_id"], state)
+            person = self.store.staff_by_id(s["staff_id"])
+            if shift.start <= now or hard_constraint_failure(shift, person, self.store.shifts(state), self.cfg,
+                                                             self.store.anchor):
+                return {"booked": False, "say": "I'm sorry, I can't book that shift for you now."}
+            self._book(state, offer, co, now, detail="callback")
+        return {"booked": True, "say": f"You're booked for {shift.unit}, {shift.start:%A} "
+                                       f"{shift.start:%I:%M %p} to {shift.end:%I:%M %p}. Thank you!"}
+
+    # =================================================================== stretch: changes their mind
+    def cancel_booking(self, call: dict, shift_date: str, start_time: str) -> tuple[dict, Optional[str]]:
+        """Give back a shift they picked up. Re-opens it and carries the offer loop on from the next person.
+        Returns (response, calloff_id to dial for)."""
+        now = self.clock()
+        cutoff = self.policy["dispatch"].get("cancel_cutoff_hours", 4)
+        hhmm = start_time.strip().zfill(5)
+        too_late = None
+        with self.store.transaction() as state:
+            s = self._identified(state, call)
+            if not s:
+                return {"cancelled": False, "say": "I need to verify your identity first."}, None
+            mine = next((sh for sh in self.store.shifts(state)
+                         if sh.assigned_staff_id == s["staff_id"] and sh.status == "filled"
+                         and sh.start.date().isoformat() == shift_date.strip()
+                         and sh.start.strftime("%H:%M") == hhmm), None)
+            if not mine:
+                return {"cancelled": False, "say": "I couldn't find a picked-up shift like that on your "
+                                                   "schedule. Could you tell me the date and start time again?"}, None
+            if (mine.start - now).total_seconds() / 3600 < cutoff:
+                too_late = mine
+            else:
+                co = next((c for c in state["calloffs"].values()
+                           if c["shift_id"] == mine.id and c["filled_by"] == s["staff_id"]), None)
+                if co:  # an ordinary pickup: re-open the same call-off
+                    for cid in co["offer_call_ids"]:
+                        o = state["offers"][cid]
+                        if o["staff_id"] == s["staff_id"] and o["outcome"] == "accepted":
+                            o.update(outcome="withdrawn", detail="caller cancelled")
+                    co.update(status="open", filled_by=None, filled_at=None, dialing=False)
+                    ov = state["shift_overrides"].setdefault(mine.id, {})
+                    ov.pop("assigned_staff_id", None)
+                    ov["status"] = "open"
+                    calloff_id = co["id"]
+                else:  # the held half of a split shift becomes a call-off of its own
+                    calloff_id = self._new_calloff(state, mine, s["staff_id"], "booking cancelled",
+                                                   call.get("call_id"), now)
+        if too_late:
+            self.escalate(f"Caller asked to cancel {too_late.id} less than {cutoff}h before it starts "
+                          f"(call {call.get('call_id')})", call_id=call.get("call_id"))
+            return {"cancelled": False,
+                    "say": f"I'm sorry, it's too close to the start to cancel here. I'm letting "
+                           f"{self.supervisor_name} know, and they will call you."}, None
+        return {"cancelled": True, "say": "No problem, I've taken you off that shift and we'll find "
+                                          "someone else. Thanks for letting us know."}, calloff_id
+
+    # =================================================================== stretch: shift swap
+    def swap_shifts(self, call: dict, my_date: str, my_start: str, other_employee_id: str,
+                    other_date: str, other_start: str) -> dict:
+        """Two people trade shifts. Both must pass the same hard rules as any pickup."""
+        now = self.clock()
+        cutoff = self.policy["dispatch"].get("swap_cutoff_hours", 12)
+        refusal = {"swapped": False, "say": f"I'm sorry, I can't arrange that swap. {self.supervisor_name} "
+                                            f"can help with it during the day."}
+
+        def find(shifts, staff_id, d, t):
+            return next((sh for sh in shifts if sh.assigned_staff_id == staff_id and sh.status == "scheduled"
+                         and sh.start.date().isoformat() == d.strip()
+                         and sh.start.strftime("%H:%M") == t.strip().zfill(5)), None)
+
+        with self.store.transaction() as state:
+            s = self._identified(state, call)
+            if not s:
+                return {"swapped": False, "say": "I need to verify your identity first."}
+            me = self.store.staff_by_id(s["staff_id"])
+            other = next((p for p in self.store.staff if p.employee_id == other_employee_id.strip()), None)
+            shifts = self.store.shifts(state)
+            mine = find(shifts, me.id, my_date, my_start)
+            theirs = find(shifts, other.id, other_date, other_start) if other and other.id != me.id else None
+            if not (mine and theirs) or min(mine.start, theirs.start) < now + _hours(cutoff):
+                return refusal
+            for person, taking, leaving in ((me, theirs, mine), (other, mine, theirs)):
+                rest = [sh for sh in shifts if sh.id != leaving.id]  # the shift they hand over no longer counts
+                if hard_constraint_failure(taking, person, rest, self.cfg, self.store.anchor):
+                    return refusal  # never say why: the other person's details stay private
+            state["shift_overrides"].setdefault(mine.id, {}).update(assigned_staff_id=other.id, status="scheduled")
+            state["shift_overrides"].setdefault(theirs.id, {}).update(assigned_staff_id=me.id, status="scheduled")
+            state["swaps"].append({"at": now.isoformat(), "call_id": call.get("call_id"),
+                                   "a": {"staff_id": me.id, "gave": mine.id, "got": theirs.id},
+                                   "b": {"staff_id": other.id, "gave": theirs.id, "got": mine.id}})
+        for person, got in ((me, theirs), (other, mine)):
+            self._text(person.phone, f"Maple Grove staffing: your schedule changed by a shift swap. You now work "
+                                     f"{got.unit} on {got.start:%a %b %d} {got.start:%I:%M %p}-{got.end:%I:%M %p}. "
+                                     f"If this is wrong, call {self.callback_number or 'the staffing office'} now.",
+                       "swap_confirmation")
+        return {"swapped": True, "say": f"Done. You now have {theirs.unit} on {theirs.start:%A} at "
+                                        f"{theirs.start:%I:%M %p}. We've texted you both."}

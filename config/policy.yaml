@@ -30,3 +30,7 @@ security:
 dispatch:
   max_offers_per_calloff: 6       # stop dialling after this many people and escalate
   escalate_minutes_before_shift: 60  # if the shift starts sooner than this and is still open, escalate
+  retry_no_answer: true           # when the list runs out, call "no answer" and "busy" people once more
+  cancel_cutoff_hours: 4          # a picked-up shift can be given back until this long before it starts
+  swap_cutoff_hours: 12           # two staff can swap shifts until this long before the earlier one starts
+  partial_min_hours: 2            # when a shift is split, each half must be at least this long

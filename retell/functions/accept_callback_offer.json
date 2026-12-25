@@ -1,0 +1,11 @@
+{
+  "name": "accept_callback_offer",
+  "description": "Book the still-open shift this verified caller missed and is now calling back about.",
+  "method": "POST",
+  "url": "https://YOUR-NGROK-DOMAIN/functions/accept_callback_offer",
+  "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  }
+}

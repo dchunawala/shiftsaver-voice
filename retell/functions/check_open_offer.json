@@ -1,0 +1,11 @@
+{
+  "name": "check_open_offer",
+  "description": "After verify_caller: check whether this caller recently missed an offer for a shift that is still open.",
+  "method": "POST",
+  "url": "https://YOUR-NGROK-DOMAIN/functions/check_open_offer",
+  "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  }
+}

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from . import retell_client
 from .config import settings
-from .models import (DeclineArgs, GetShiftArgs, LogCallOffArgs, RetellFunctionRequest, RetellWebhook,
+from .models import (CancelBookingArgs, DeclineArgs, SwapShiftsArgs, GetShiftArgs, LogCallOffArgs, RetellFunctionRequest, RetellWebhook,
                      VerifyCallerArgs, VerifyCodeArgs)
 from .sms import send_sms
 from .ranking import rank_candidates
@@ -96,7 +96,21 @@ async def retell_function(name: str, background: BackgroundTasks, body: dict = D
         return svc.accept_shift(call)
     if name == "decline_shift":
         a = _parse(DeclineArgs, req.args)
-        return svc.decline_shift(call, a.reason)
+        return svc.decline_shift(call, a.reason, a.available_from)
+    if name == "check_open_offer":
+        return svc.check_open_offer(call)
+    if name == "accept_callback_offer":
+        return svc.accept_callback_offer(call)
+    if name == "cancel_booking":
+        a = _parse(CancelBookingArgs, req.args)
+        result, calloff_id = svc.cancel_booking(call, a.shift_date, a.start_time)
+        if calloff_id:
+            background.add_task(svc.dispatch_next, calloff_id)
+        return result
+    if name == "swap_shifts":
+        a = _parse(SwapShiftsArgs, req.args)
+        return svc.swap_shifts(call, a.my_shift_date, a.my_start_time, a.other_employee_id,
+                               a.other_shift_date, a.other_start_time)
     raise HTTPException(status_code=404, detail=f"Unknown function {name}")
 
 
@@ -126,7 +140,7 @@ def api_shifts(svc: ShiftService = Depends(get_service)):
 def api_state(svc: ShiftService = Depends(get_service)):
     st = svc.store.snapshot()
     return {k: st[k] for k in ("calloffs", "offers", "calls", "escalations", "sms_outbox", "security_alerts",
-                               "employee_locks")}
+                               "employee_locks", "swaps")}
 
 
 @app.post("/api/employees/{employee_id}/unlock")

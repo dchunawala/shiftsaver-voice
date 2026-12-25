@@ -1,0 +1,23 @@
+{
+  "name": "cancel_booking",
+  "description": "Give back a shift the verified caller previously picked up. Only for their own pickup.",
+  "method": "POST",
+  "url": "https://YOUR-NGROK-DOMAIN/functions/cancel_booking",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "shift_date": {
+        "type": "string",
+        "description": "YYYY-MM-DD"
+      },
+      "start_time": {
+        "type": "string",
+        "description": "HH:MM, 24-hour"
+      }
+    },
+    "required": [
+      "shift_date",
+      "start_time"
+    ]
+  }
+}

@@ -40,6 +40,7 @@ class Shift(BaseModel):
     acuity: int = 1
     assigned_staff_id: Optional[str] = None
     status: Literal["scheduled", "open", "filled"] = "scheduled"
+    parent_id: Optional[str] = None    # set on the held half of a split (partial) shift
 
     @property
     def hours(self) -> float:
@@ -97,3 +98,17 @@ class LogCallOffArgs(BaseModel):
 
 class DeclineArgs(BaseModel):
     reason: str = Field(default="not given", max_length=200)
+    available_from: str = Field(default="", max_length=5, description="HH:MM, only for a partial shift")
+
+
+class CancelBookingArgs(BaseModel):
+    shift_date: str = Field(description="YYYY-MM-DD of the picked-up shift to give back")
+    start_time: str = Field(description="HH:MM 24-hour start time of that shift")
+
+
+class SwapShiftsArgs(BaseModel):
+    my_shift_date: str = Field(description="YYYY-MM-DD of the caller's own shift")
+    my_start_time: str = Field(description="HH:MM 24-hour start of the caller's own shift")
+    other_employee_id: str = Field(min_length=1, max_length=20, description="Employee ID of the colleague")
+    other_shift_date: str = Field(description="YYYY-MM-DD of the colleague's shift")
+    other_start_time: str = Field(description="HH:MM 24-hour start of the colleague's shift")
