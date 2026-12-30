@@ -20,8 +20,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    name: build-and-test
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RETELL_DRY_RUN: "true"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile and import check
+        run: |
+          python -m compileall -q app dashboard scripts tests
+          python -c "import app.main, json; json.load(open('contracts/functions.json'))"
+
+  test:
+    name: test
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -35,22 +61,16 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
-      - name: Build - install dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-
-      - name: Build - compile and import check
-        run: |
-          python -m compileall -q app dashboard scripts tests
-          python -c "import app.main, json; json.load(open('contracts/functions.json'))"
 
       - name: Run all tests
         run: python -m pytest -q -p no:cacheprovider
 
   tunnel-check:
     name: tunnel-check
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
