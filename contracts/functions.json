@@ -105,6 +105,7 @@
       "/api/shifts": "Resolved schedule including live assignment/status overrides",
       "/api/state": "Call-offs with ranked/excluded candidates, offers, calls, escalations, messages, security alerts, employee locks and swaps",
       "/api/latency": "Per-function timings and Retell call_ended events",
+      "/api/calls/sync": "POST: explicitly sync up to 20 locally known calls (limit 1-50); retrieve transcripts without replaying dispatch. Returns synced, transcripts, not_returned, has_more and remaining_local. Missing provider key: 503; provider failure: 502.",
       "/api/shifts/{shift_id}/candidates": "Shift plus ranked candidates and exclusion reasons"
     },
     "candidate": "#/$defs/Candidate",

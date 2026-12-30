@@ -334,6 +334,22 @@ st.sidebar.radio("Navigation", NAV, key="nav", label_visibility="collapsed")
 
 @st.fragment(run_every=3)  # refresh this part of the page every 3 seconds
 def live():
+    if st.session_state.get("nav") == NAV_KEYS["calls"]:
+        st.caption("Call-off history comes from the backend. Sync retrieves Retell transcripts for locally known calls.")
+        if st.button("Sync Retell transcripts", key="call_sync"):
+            try:
+                response = httpx.post(f"{API}/api/calls/sync", timeout=220)
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                st.error(f"Transcript sync failed: {exc.response.text}")
+            except httpx.RequestError:
+                st.error("Transcript sync could not reach the backend.")
+            else:
+                result = response.json()
+                st.success(f"Synced {result['synced']} calls; {result['transcripts']} transcripts available.")
+                if result["not_returned"] or result["has_more"] or result["remaining_local"]:
+                    st.warning("Some calls were not returned or are outside this batch. "
+                               "Provider transcripts may not be ready yet; use the API limit for a larger batch.")
     state = get("/api/state")
     staff = {s["id"]: s for s in get("/api/staff")}
     shifts = {s["id"]: s for s in get("/api/shifts")}

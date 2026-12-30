@@ -23,6 +23,28 @@ This is the field inventory implemented by this application, not a claim that th
 - `/api/state` exposes calls and ranked call-offs; `/api/latency` exposes function events and ended-call timing events.
 - Backend function durations exclude phone audio, network ingress, Retell processing and background dialing. Retell latency is a separate measurement.
 
+## Retell call-list and transcript retrieval
+
+The Call transcripts page has an explicit **Sync Retell transcripts** button. It calls `POST /api/calls/sync`, not the ranker. Call-offs still come from `log_call_off` and `/api/state`.
+
+- Provider API: [`POST /v3/list-calls`](https://docs.retellai.com/api-references/list-calls) returns a paginated `items` list but **omits transcripts and recording URLs**. Full records use `GET /v2/get-call/{call_id}`, matching the installed Retell SDK and verified against this account on December 30. The [Get Call documentation](https://docs.retellai.com/api-references/get-call) currently advertises v1, which returned 404 during live setup; v2 returned 200.
+- Sync filters the list to IDs already known from local verification, offers, or webhook call records. It does not import unrelated account calls or invent call-offs.
+- Default batch: 20 most recently inserted known IDs; `?limit=50` allows up to 50. `remaining_local`, `not_returned` and `has_more` explicitly report incomplete coverage. This is a bounded demo sync, not a complete account-history crawler.
+- Retrieved text, timestamps and analysis enrich persisted display records only. No webhook is replayed; offers, bookings and duplicate-event keys are untouched.
+- Provider I/O never runs in a mid-call function or the automatic three-second dashboard refresh. Missing API key returns 503; provider/network/malformed-response failures return 502 and are logged. A failed batch is not partially persisted. Existing text is preserved when Retell has not produced a transcript yet.
+- Sync accepts only direct loopback requests and rejects proxy-forwarded requests (403). Other existing dashboard APIs still need deployment-level protection; do not expose unauthenticated administrative APIs publicly. Keep provider keys server-side and sanitize recordings/transcripts before sharing.
+
+## Posting per-function latency
+
+After the witnessed calls, run:
+
+```sh
+python scripts/latency_report.py --log data/state/call_events.jsonl \
+  --call-id CALL_ID_FROM_RETELL --output live-latency.md
+```
+
+Repeat `--call-id` to include several witnessed calls. The report includes sample counts, nearest-rank p50/p95, maximum latency and measurement scope. Empty selections fail explicitly. `--bench` is a successful-path local benchmark, labeled **NOT live-call evidence**; it cannot be combined with witnessed call IDs. Do not post benchmark numbers as live results.
+
 ## Evidence for the Day 2 group call
 
 Keep the dashboard open on Call-offs before dialing. Record the Retell call ID, call-end time and first visible call-off time. Confirm the record includes the correct shift, loaded-roster candidates and readable reasons. The difference must be at most five seconds.

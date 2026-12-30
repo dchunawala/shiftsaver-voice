@@ -38,7 +38,7 @@
     "desired_weekly_hours": 40,
     "max_weekly_hours": 48,
     "hourly_rate": 20.5,
-    "notes": "HARD CASE: worked until 23:00 last night. Legal (8h rest) but tired.",
+    "notes": "HARD CASE: worked until 23:00 last night. Excluded at 07:00: 8h rest is below the 10h minimum.",
     "status": "active",
     "unavailable_days": [],
     "pickup_days": [],

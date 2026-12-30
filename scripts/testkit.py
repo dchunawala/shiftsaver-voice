@@ -236,7 +236,7 @@ def cmd_preflight():
             check(redirect in allowed, f"All outbound calls redirect to {redirect}, which is allowed",
                   f"Allow the redirect number:  python scripts/testkit.py allow {redirect}")
         else:
-            for sid in ("S009", "S011", "S002"):
+            for sid in ("S013", "S014", "S009"):
                 p = next(s for s in staff if s["id"] == sid)
                 check(p["phone"] in allowed, f"{sid} {p['first_name']} {p['last_name']} {p['phone']} is allowed",
                       f"{sid} {p['first_name']} {p['last_name']} ({p['phone']}) will be skipped. Set a real phone "

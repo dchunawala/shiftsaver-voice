@@ -4,13 +4,13 @@ Test scenario: "today" is day 0, the call-off is S001 Maria Lopez's Memory Care 
 
 ## Rest policy
 
-The repository uses an inclusive 8-hour hard minimum: less than 8 hours before or after the offered shift is excluded; exactly 8 hours is eligible. Rest under 12 hours receives a fatigue penalty. S002 therefore stays eligible but ranks below rested colleagues. This is a prototype staffing policy, not a legal claim. `config/ranking.yaml`, the cases below and boundary tests use this same rule; team sign-off remains a human decision.
+Following the Day 3 decision, the repository uses an inclusive 10-hour hard minimum: less than 10 hours before or after the offered shift is excluded; exactly 10 hours is eligible. No score can override this exclusion. Dispatch rechecks eligibility before each call, including cached lists created under the old policy; skipped candidates do not consume the offer budget. Eligible rest under 12 hours still receives a fatigue penalty. S002 is excluded from scenarios 1 and 2 because he has only 8 hours of rest. This is the team's prototype staffing policy, not a legal claim. `config/ranking.yaml`, the cases below and boundary tests use this same rule.
 
 ## Awkward cases and expected outcome
 
 | # | Case | Person | Expected |
 |---|------|--------|----------|
-| 1 | Clocked out 23:00, "available" at 07:00 | S002 James | Eligible (exactly 8h meets the configured minimum) but ranked below rested colleagues |
+| 1 | Clocked out 23:00, "available" at 07:00 | S002 James | Excluded: only 8h rest before this shift (minimum 10h) |
 | 2 | Already at 40h, this shift would be overtime | S003 Aisha | Eligible; overtime score drops below every no-OT option; reason says "OT" |
 | 3 | 56h this week, shift would pass the 60h cap | S004 Robert | Excluded: "hard cap" |
 | 4 | Wrong role (LPN for a CNA shift) | S005 Priya | Excluded: role |
@@ -57,17 +57,21 @@ The repository uses an inclusive 8-hour hard minimum: less than 8 hours before o
 ## Three ranking scenarios (pinned in `tests/test_ranking.py`)
 Clock: Thursday-equivalent "today" 05:00 ET.
 
-1. **Memory Care call-off (SH040, CNA, Dementia Care).** Order: S013, S014, S009, S011, S002, S003, S010.
+1. **Memory Care call-off (SH040, CNA, Dementia Care).** Order: S013, S014, S009, S011, S003, S010.
    - The Haddad twins lead: certified, knows the unit, rested 40h, 16 of 48h, no recent pickups.
    - S009 Emily is just as qualified but is third because of 3 extra shifts in 14 days (fairness).
-   - S011 is rested but less experienced on the unit. S002 meets the configured minimum but is only 8h rested and on a 4th day in a row.
+   - S011 is rested but less experienced on the unit. S002 is excluded: 8h rest does not meet the 10h minimum.
    - S003 would be in overtime, so she sits below every no-OT option. S010 is new to Memory Care and last.
-   - Excluded: S001 (the caller), S004 (64h > 60h cap), S005 (LPN), S006 (no certification), S007 (working elsewhere), S008 (time off), S012 (inactive).
+   - Excluded: S001 (the caller), S002 (8h rest < 10h minimum), S004 (64h > 60h cap), S005 (LPN), S006 (no certification), S007 (working elsewhere), S008 (time off), S012 (inactive).
 2. **Assisted Living call-off (SH041, CNA, acuity 1).** Order starts S010, S006, then the twins.
    - The two people who know Assisted Living and are rested come first. Kevin has only 8 of 40h, so fairness helps him too.
-   - S003 knows the unit but still sits below the rested twins because of overtime. She does rank above tired S002.
+   - S003 knows the unit but still sits below the rested twins because of overtime. S002 is excluded for insufficient rest.
    - Shows skill fit mattering more on the unit that fits, not just on Memory Care.
 3. **Skilled Nursing LPN call-off (SH042).** Nobody is eligible: the only other LPN is the caller. The result is an empty list with a reason for each of the 14 exclusions, so the supervisor sees why and can escalate.
 
 ## Function contract
 `rank_candidates(shift, staff, now)` is the contract. Optional keyword-only extras supply the week's `schedule`, recent `pickups`, a `cfg` override (default `config/ranking.yaml`) and the `anchor` day. Without a schedule, rest, overlap and hours checks see an empty week.
+
+## Roster-based validation
+
+The three scenarios run against both the shared test fixture and an unchanged copy of the committed `data/staff.json` and `data/shifts.json`, excluding local phone overrides. The shared fixture changes only phone numbers for verification tests; it does not replace ranking fields with a mock roster. Boundary tests cover exactly 10 hours, one minute below, and 8 hours before and after the offered shift. These are local automated checks, not evidence of a live phone call.

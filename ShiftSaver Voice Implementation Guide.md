@@ -347,7 +347,7 @@ The backend is about 700 lines of Python in seven files. Read them in the order 
 | `book_shift` | `POST /functions/accept_shift` on the outbound agent, plus `decline_shift` (optional `available_from` for a partial shift) |
 | Level 3 | `POST /functions/check_open_offer`, `accept_callback_offer`, `cancel_booking`, `swap_shifts` on the inbound agent |
 
-**The ranking, in one paragraph.** Stage 1 removes anyone who is inactive, the wrong role, missing a certification, on time off, already working that time, short of 8 hours' rest, or would pass the 60-hour hard cap in 7 days. Stage 2 scores everyone left from 0 to 1 on skill (unit familiarity and acuity), fatigue (hours in the last 24 and 48, days in a row, rest), overtime (headroom below 40 hours) and fairness (hours below their target, extra shifts picked up in 14 days). The weights come from `config/ranking.yaml`. Overtime uses a rolling 7-day window; say so in your presentation, because real payroll uses a fixed workweek.
+**The ranking, in one paragraph.** Stage 1 removes anyone who is inactive, the wrong role, missing a certification, on time off, already working that time, short of 10 hours' rest before or after the offered shift, or would pass the 60-hour hard cap in 7 days. Exactly 10 hours passes; a score cannot override insufficient rest. Stage 2 scores everyone left from 0 to 1 on skill (unit familiarity and acuity), fatigue (hours in the last 24 and 48, days in a row, rest), overtime (headroom below 40 hours) and fairness (hours below their target, extra shifts picked up in 14 days). The weights come from `config/ranking.yaml`. Overtime uses a rolling 7-day window; say so in your presentation, because real payroll uses a fixed workweek.
 
 ## Step 4: Run the whole loop locally, with no phone
 
@@ -827,7 +827,7 @@ Mocks affect only the Test panel; calls placed by the app always use the real fu
 
 **Daily decline limit.** Two declined offers for different call-offs suppress further shift-offer calls to that caregiver until community-local midnight, including retries. Busy and no-answer outcomes do not count. Persisted history survives restart; skipped candidates do not consume the offer budget. Supervisor alerts remain enabled. Configure `dispatch.max_declines_per_day` in `config/policy.yaml`.
 
-**3. Choose who gets called.** With the sample data the top three candidates are Emily Nguyen (`S009`), Maria Santos (`S011`) and James Carter (`S002`). Two ways to test:
+**3. Choose who gets called.** With the sample data the top three candidates are Noor Haddad (`S013`), Omar Haddad (`S014`) and Emily Nguyen (`S009`). James Carter (`S002`) is excluded because 8 hours' rest is below the 10-hour minimum. Two ways to test:
 
 - **Team test:** put teammates' mobiles in those three staff records in `data/staff.json`.
 - **Solo test:** set `DIAL_REDIRECT_TO=+1YOURNUMBER` and every outbound call rings your phone. Use a second phone for the inbound call.
@@ -1241,9 +1241,9 @@ Team version (each candidate is a teammate's phone):
 ```bash
 python scripts/testkit.py set-env RETELL_FROM_NUMBER +17325550100        # your Retell number
 python scripts/testkit.py set-env RETELL_OUTBOUND_AGENT_ID agent_abc123   # from Retell
-python scripts/testkit.py set-phone S009 +17325550102    # Candidate 1: Emily Nguyen
-python scripts/testkit.py set-phone S011 +17325550103    # Candidate 2: Maria Santos
-python scripts/testkit.py set-phone S002 +17325550104    # Candidate 3: James Carter
+python scripts/testkit.py set-phone S013 +17325550102    # Candidate 1: Noor Haddad
+python scripts/testkit.py set-phone S014 +17325550103    # Candidate 2: Omar Haddad
+python scripts/testkit.py set-phone S009 +17325550104    # Candidate 3: Emily Nguyen
 python scripts/testkit.py allow +17325550102
 python scripts/testkit.py allow +17325550103
 python scripts/testkit.py allow +17325550104

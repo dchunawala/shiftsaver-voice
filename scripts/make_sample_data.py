@@ -28,7 +28,7 @@ staff = [
          notes="The caregiver who calls off in the demo."),
     dict(id="S002", first_name="James", last_name="Carter", role="CNA", certifications=["Dementia Care"],
          units=[MC], max_acuity=3, desired_weekly_hours=40, max_weekly_hours=48, hourly_rate=20.5,
-         notes="HARD CASE: worked until 23:00 last night. Legal (8h rest) but tired."),
+         notes="HARD CASE: worked until 23:00 last night. Excluded at 07:00: 8h rest is below the 10h minimum."),
     dict(id="S003", first_name="Aisha", last_name="Khan", role="CNA", certifications=["Dementia Care"],
          units=[MC, AL], max_acuity=3, desired_weekly_hours=40, max_weekly_hours=56, hourly_rate=22.0,
          notes="HARD CASE: already at 40h this week, so this shift would be overtime."),

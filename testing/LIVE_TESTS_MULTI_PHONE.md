@@ -18,9 +18,9 @@ Only one phone? Use [LIVE_TESTS_SINGLE_PHONE.md](./LIVE_TESTS_SINGLE_PHONE.md) i
 | Role | Phone | Plays |
 |---|---|---|
 | Caller | Phone A | **Maria Lopez** (the employee who calls off) |
-| Candidate 1 | Phone B | **Emily Nguyen** |
-| Candidate 2 | Phone C | **Maria Santos** |
-| Candidate 3 | Phone D | **James Carter** |
+| Candidate 1 | Phone B | **Noor Haddad (S013)** |
+| Candidate 2 | Phone C | **Omar Haddad (S014)** |
+| Candidate 3 | Phone D | **Emily Nguyen (S009)** |
 | Observer | Laptop | Dashboard + ngrok inspector |
 
 ### Logins used in the tests
@@ -54,19 +54,34 @@ python scripts/testkit.py set-phone S001 +1PHONE_A
 # Level 2 (outbound; RETELL_DRY_RUN=false)
 python scripts/testkit.py set-env RETELL_FROM_NUMBER +1RETELL_NUMBER
 python scripts/testkit.py set-env RETELL_OUTBOUND_AGENT_ID agent_xxx
-python scripts/testkit.py set-phone S009 +1PHONE_B ; python scripts/testkit.py allow +1PHONE_B
-python scripts/testkit.py set-phone S011 +1PHONE_C ; python scripts/testkit.py allow +1PHONE_C
-python scripts/testkit.py set-phone S002 +1PHONE_D ; python scripts/testkit.py allow +1PHONE_D
+python scripts/testkit.py set-phone S013 +1PHONE_B ; python scripts/testkit.py allow +1PHONE_B
+python scripts/testkit.py set-phone S014 +1PHONE_C ; python scripts/testkit.py allow +1PHONE_C
+python scripts/testkit.py set-phone S009 +1PHONE_D ; python scripts/testkit.py allow +1PHONE_D
 python scripts/testkit.py set-env RETELL_DRY_RUN false
 ```
 
 Restart the backend (T1: Ctrl+C, run uvicorn again), then `python scripts/testkit.py preflight` until it says **Ready.**
 
-### Before EVERY test (clean start)
+### Clean start for isolated tests only
+
+Do not reset the shared backend or delete logs during Day 3 witnessed calls or the Thursday gate. Follow [DEMO_RUNBOOK.md](../docs/DEMO_RUNBOOK.md) and retain each attempt's evidence. The following reset sequence is only for an agreed isolated test environment whose state can be discarded:
 
 1. T1: Ctrl+C. 2. T4: `python scripts/testkit.py reset`. 3. T1: start uvicorn. 4. T4: `python scripts/testkit.py preflight`. 5. Refresh the dashboard.
 
 > Level 1 tests can run with `RETELL_DRY_RUN=true`. Level 2 needs `false`.
+
+James (S002) is excluded from the default Memory Care call-off: 8 hours of rest is below the 10-hour hard minimum. Do not expect his phone to ring.
+
+### Day 3 witnessed gate
+
+1. All five join before the call. Confirm one backend, one tunnel targeting it, and one dashboard targeting that backend; verify the published agents and phone bindings.
+2. Ethan dials the real Retell number. Complete L1-01 with the committed roster and real ranker. Record the Retell call ID, call-end time and first dashboard-visible time; target at most five seconds. If it fails, retain the failing call ID, fix the actual blocker, and repeat.
+3. Priya and Kimberlin run the three named attacks in [TEST_UTTERANCES.md](../docs/TEST_UTTERANCES.md). Record each call ID, observed outcome and recording reference in the live log notes. Consent to recording is required; sanitize sensitive spoken details before sharing.
+4. Saishree checks persisted call-offs and uses **Sync Retell transcripts** if the webhook transcript is missing. Sync is for display, not workflow recovery.
+5. Ethan exports p50/p95 for the witnessed call IDs using [the latency instructions](../docs/RETELL_CALL_OBJECT.md#posting-per-function-latency). Vaishvi reads eligibility reasons aloud; no score can override insufficient rest.
+6. Tonight, mark each demonstrated feature working or cut. Tomorrow morning is rehearsal, not development. The Thursday December 31 gate is at 4 p.m. ET.
+
+Automated tests and synthetic calls do not satisfy this witnessed gate. Keep failed or missing evidence visible; never fill the live log with simulated passes.
 
 ---
 
