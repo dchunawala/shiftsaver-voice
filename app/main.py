@@ -5,6 +5,7 @@ Docs:          http://127.0.0.1:8000/docs
 """
 import json
 import logging
+import time
 from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
@@ -34,7 +35,6 @@ def get_service() -> ShiftService:
         store = Store(settings.data_dir, settings.state_dir, settings.timezone)
         _service = ShiftService(store, settings.ranking, settings.policy, retell_client.place_call,
                                 outbound_agent_id=settings.outbound_agent_id,
-                                supervisor_agent_id=settings.supervisor_agent_id,
                                 supervisor_phone=settings.supervisor_phone,
                                 supervisor_name=settings.supervisor_name,
                                 sms=send_sms, callback_number=settings.supervisor_callback_number)
@@ -75,6 +75,15 @@ def health():
 @app.post("/functions/{name}")
 async def retell_function(name: str, background: BackgroundTasks, body: dict = Depends(retell_body),
                           svc: ShiftService = Depends(get_service)):
+    started = time.perf_counter()
+    try:
+        return _run_function(name, background, body, svc)
+    finally:
+        svc.store.append_event("function", function=name, call_id=(body.get("call") or {}).get("call_id"),
+                               duration_ms=round((time.perf_counter() - started) * 1000, 2))
+
+
+def _run_function(name: str, background: BackgroundTasks, body: dict, svc: ShiftService):
     req = _parse(RetellFunctionRequest, body)
     call = req.call
     if name == "verify_caller":
@@ -128,7 +137,11 @@ async def retell_webhook(background: BackgroundTasks, body: dict = Depends(retel
 # ------------------------------------------------------------------ read API for the dashboard
 @app.get("/api/staff")
 def api_staff(svc: ShiftService = Depends(get_service)):
-    return [s.model_dump() for s in svc.store.staff]
+    state, now = svc.store.snapshot(), svc.clock()
+    return [{**s.model_dump(), **svc.store.work_summary(s.id, now, state),
+             "declined_offers": [o for o in state["offers"].values()
+                                 if o["staff_id"] == s.id and o["outcome"] == "declined"]}
+            for s in svc.store.staff]
 
 
 @app.get("/api/shifts")
@@ -141,6 +154,14 @@ def api_state(svc: ShiftService = Depends(get_service)):
     st = svc.store.snapshot()
     return {k: st[k] for k in ("calloffs", "offers", "calls", "escalations", "sms_outbox", "security_alerts",
                                "employee_locks", "swaps")}
+
+
+@app.get("/api/latency")
+def api_latency(svc: ShiftService = Depends(get_service)):
+    """Per-function timings and Retell's own per-call latency, from the call-event log."""
+    ev = svc.store.read_events()
+    return {"functions": [e for e in ev if e.get("kind") == "function"],
+            "calls": [e for e in ev if e.get("kind") == "call_ended"]}
 
 
 @app.post("/api/employees/{employee_id}/unlock")
@@ -156,8 +177,8 @@ def api_candidates(shift_id: str, svc: ShiftService = Depends(get_service)):
     shift = svc.store.shift_by_id(shift_id)
     if not shift:
         raise HTTPException(status_code=404, detail="No such shift")
-    ranked, excluded = rank_candidates(shift, svc.store.staff, svc.store.shifts(), svc.clock(), svc.cfg,
-                                       pickups=svc.store.pickup_times(), anchor=svc.store.anchor)
+    ranked, excluded = rank_candidates(shift, svc.store.staff, svc.clock(), schedule=svc.store.shifts(),
+                                       cfg=svc.cfg, pickups=svc.store.pickup_times(), anchor=svc.store.anchor)
     return {"shift": shift.model_dump(mode="json"), "ranked": [c.model_dump() for c in ranked],
             "excluded": [e.model_dump() for e in excluded]}
 

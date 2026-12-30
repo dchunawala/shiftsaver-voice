@@ -8,7 +8,7 @@ from tests.conftest import ANCHOR, CALLOFF_SHIFT, NOW
 
 def rank(store, cfg, **kw):
     shift = store.shift_by_id(CALLOFF_SHIFT)
-    return rank_candidates(shift, store.staff, store.shifts(), NOW, cfg,
+    return rank_candidates(shift, store.staff, NOW, schedule=store.shifts(), cfg=cfg,
                            pickups=kw.get("pickups", store.pickup_times()), anchor=ANCHOR)
 
 
@@ -35,11 +35,11 @@ def test_ranking_is_deterministic(store, cfg):
     assert [c.model_dump() for c in a] == [c.model_dump() for c in b]
 
 
-def test_tired_but_legal_worker_ranks_below_rested_colleagues(store, cfg):
+def test_minimum_rest_worker_ranks_below_rested_colleagues(store, cfg):
     ranked, _ = rank(store, cfg)
     order = ids(ranked)
-    assert "S002" in order                                   # 8h rest is legal...
-    assert order.index("S002") > order.index("S009")         # ...but he should not be first
+    assert "S002" in order
+    assert order.index("S002") > order.index("S009")
     assert order.index("S002") > order.index("S011")
 
 
@@ -69,6 +69,14 @@ def test_stricter_rest_rule_removes_the_tired_worker(store, cfg):
     assert any(e.staff_id == "S002" and "rest" in e.reason for e in excluded)
 
 
+def test_minimum_rest_boundary_is_inclusive(cfg):
+    minimum = cfg["hard_constraints"]["min_rest_hours"]
+    previous = _shift("previous", start=TARGET.start - timedelta(hours=minimum + 8), staff="P1")
+    assert hard_constraint_failure(TARGET, _person(), [previous], cfg, NOW.date()) is None
+    previous = previous.model_copy(update={"end": previous.end + timedelta(minutes=1)})
+    assert "rest" in hard_constraint_failure(TARGET, _person(), [previous], cfg, NOW.date())
+
+
 def test_weights_live_in_config(store, cfg):
     no_skill = copy.deepcopy(cfg)
     no_skill["weights"]["skill"] = 0
@@ -80,3 +88,108 @@ def test_weights_live_in_config(store, cfg):
 def test_every_candidate_has_a_reason(store, cfg):
     ranked, _ = rank(store, cfg)
     assert ranked and all(c.reason for c in ranked)
+
+
+def test_hourly_rate_does_not_affect_ranking(store, cfg):
+    before, _ = rank(store, cfg)
+    store.staff = [person.model_copy(update={"hourly_rate": 1000 if person.id == "S013" else 1})
+                   for person in store.staff]
+    after, _ = rank(store, cfg)
+    assert [candidate.model_dump() for candidate in after] == [candidate.model_dump() for candidate in before]
+
+
+# ---- one test per hard constraint, on a minimal synthetic roster -------------------------
+import time
+from datetime import timedelta
+
+import pytest
+
+from app.models import Shift, Staff
+from app.ranking import hard_constraint_failure
+
+
+def _person(**kw):
+    base = dict(id="P1", employee_id="9", first_name="Pat", last_name="One", phone="+15550100099",
+                date_of_birth="1990-01-01", role="CNA", certifications=["Dementia Care"], units=["Memory Care"],
+                max_acuity=3, desired_weekly_hours=40, max_weekly_hours=48, hourly_rate=20.0)
+    return Staff(**{**base, **kw})
+
+
+def _shift(sid="T", start=NOW + timedelta(hours=2), hours=8, staff=None, **kw):
+    base = dict(id=sid, start=start, end=start + timedelta(hours=hours), unit="Memory Care", role="CNA",
+                required_certifications=["Dementia Care"], acuity=3, assigned_staff_id=staff)
+    return Shift(**{**base, **kw})
+
+
+TARGET = _shift("TARGET", staff="CALLER")
+
+
+@pytest.mark.parametrize("person,schedule,expected", [
+    (_person(status="inactive"), [], "active"),
+    (_person(id="CALLER"), [], "called off"),
+    (_person(role="LPN"), [], "Role is LPN"),
+    (_person(certifications=[]), [], "Dementia Care"),
+    (_person(unavailable_days=[0]), [], "unavailable"),
+    (_person(), [_shift("X", start=TARGET.start + timedelta(hours=4), staff="P1")], "Already working"),
+    (_person(), [_shift("X", start=TARGET.start - timedelta(hours=14), staff="P1")], "rest before this"),
+    (_person(), [_shift("X", start=TARGET.end + timedelta(hours=4), staff="P1")], "rest before their next"),
+    (_person(max_weekly_hours=60),
+     [_shift(f"X{i}", start=TARGET.start - timedelta(days=i), hours=12, staff="P1") for i in range(1, 6)],
+     "hard cap"),
+], ids=["inactive", "caller", "role", "cert", "time_off", "overlap", "rest_before", "rest_after", "cap"])
+def test_each_hard_constraint_excludes(cfg, person, schedule, expected):
+    reason = hard_constraint_failure(TARGET, person, schedule, cfg, NOW.date())
+    assert reason and expected in reason
+
+
+def test_identical_candidates_are_separated_by_fairness_not_list_order(cfg):
+    a, b = _person(id="PA", first_name="A"), _person(id="PB", first_name="B")
+    pickups = {"PA": [NOW - timedelta(days=1)], "PB": []}   # same score inputs except history is tied below
+    cfg2 = {**cfg, "fairness": {**cfg["fairness"], "pickups_for_full_penalty": 10**9}}  # score cannot see it
+    for roster in ([a, b], [b, a]):
+        ranked, _ = rank_candidates(TARGET, roster, NOW, cfg=cfg2, pickups=pickups, anchor=NOW.date())
+        assert [c.staff_id for c in ranked] == ["PB", "PA"]   # fewer recent pickups goes first
+
+
+def test_reason_reads_like_a_supervisors_note(store, cfg):
+    ranked, _ = rank(store, cfg)
+    r = next(c for c in ranked if c.staff_id == "S009").reason
+    assert r.startswith("CNA;") and "knows Memory Care" in r and "of 48h this week" in r
+
+
+def test_full_roster_ranks_within_50ms(cfg):
+    roster = [_person(id=f"P{i:03d}") for i in range(200)]
+    start = time.perf_counter()
+    rank_candidates(TARGET, roster, NOW, cfg=cfg, anchor=NOW.date())
+    assert time.perf_counter() - start < 0.05
+
+
+def test_matches_the_pdf_signature(store):
+    shift = store.shift_by_id(CALLOFF_SHIFT)
+    ranked, _ = rank_candidates(shift, store.staff, NOW, anchor=ANCHOR)   # no schedule: only the filter and static scores
+    assert ranked
+
+
+def _order(store, cfg, shift_id):
+    ranked, excluded = rank_candidates(store.shift_by_id(shift_id), store.staff, NOW, schedule=store.shifts(),
+                                       cfg=cfg, pickups=store.pickup_times(), anchor=ANCHOR)
+    return ids(ranked), ids_of(excluded)
+
+
+def ids_of(excluded):
+    return [e.staff_id for e in excluded]
+
+
+def test_scenario_1_memory_care_call_off(store, cfg):
+    order, _ = _order(store, cfg, CALLOFF_SHIFT)
+    assert order == ["S013", "S014", "S009", "S011", "S002", "S003", "S010"]
+
+
+def test_scenario_2_assisted_living_experience_beats_a_tired_regular(store, cfg):
+    order, _ = _order(store, cfg, "SH041")
+    assert order[:2] == ["S010", "S006"] and order.index("S003") < order.index("S002")
+
+
+def test_scenario_3_nobody_eligible_returns_empty_list_with_reasons(store, cfg):
+    order, excluded = _order(store, cfg, "SH042")
+    assert order == [] and len(excluded) == 14

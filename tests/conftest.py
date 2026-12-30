@@ -1,4 +1,6 @@
 """Shared test fixtures: a fixed date, a fixed clock, a temporary state folder and a fake phone."""
+import json
+import shutil
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -13,7 +15,7 @@ from app.store import Store
 TZ = ZoneInfo("America/New_York")
 ANCHOR = date(2027, 1, 13)                       # "today" in the sample data
 NOW = datetime(2027, 1, 14, 5, 0, tzinfo=TZ)     # 5 a.m. tomorrow: two hours before the 7 a.m. shift
-CALLOFF_SHIFT = "SH036"                          # Maria Lopez, tomorrow 07:00-15:00, Memory Care
+CALLOFF_SHIFT = "SH040"                          # Maria Lopez, tomorrow 07:00-15:00, Memory Care
 
 
 class FakeDialer:
@@ -38,7 +40,16 @@ def policy():
 
 @pytest.fixture
 def store(tmp_path):
-    return Store(ROOT / "data", tmp_path / "state", TZ, ANCHOR)
+    """Use a copy of the data with the fictional 555 phone numbers, so tests do not depend on
+    whatever real test phones were put in data/staff.json for live calls."""
+    data = tmp_path / "data"
+    shutil.copytree(ROOT / "data", data, ignore=shutil.ignore_patterns("state", "staff.local.json"))
+    staff = json.loads((data / "staff.json").read_text())
+    for i, s in enumerate(staff, start=1):
+        s["phone"] = f"+1555010{i:04d}"[:12]
+    staff[11]["phone"] = staff[10]["phone"]
+    (data / "staff.json").write_text(json.dumps(staff))
+    return Store(data, tmp_path / "state", TZ, ANCHOR)
 
 
 @pytest.fixture
@@ -49,7 +60,7 @@ def dialer():
 @pytest.fixture
 def service(store, cfg, policy, dialer):
     return ShiftService(store, cfg, policy, dialer, outbound_agent_id="agent_out",
-                        supervisor_agent_id="agent_sup", supervisor_phone="+15550109999",
+                        supervisor_phone="+15550109999",
                         clock=lambda: NOW)
 
 

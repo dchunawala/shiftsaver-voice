@@ -110,7 +110,7 @@ def test_partial_offer_splits_the_shift_and_ranks_only_the_rest(client, service,
     assert r["partial_booked"] is True
     webhook(client, "call_ended", "call_1", disconnection_reason="agent_hangup")
     shifts = {s.id: s for s in service.store.shifts()}
-    held, rest = shifts["SH036-P1"], shifts["SH036"]
+    held, rest = shifts["SH040-P1"], shifts["SH040"]
     assert (held.assigned_staff_id, held.status, held.start.hour, held.end.hour) == (who, "filled", 11, 15)
     assert (rest.status, rest.start.hour, rest.end.hour) == ("open", 7, 11)
     assert len(dialer.calls) == 2 and dialer.calls[1]["meta"]["staff_id"] != who
@@ -118,8 +118,8 @@ def test_partial_offer_splits_the_shift_and_ranks_only_the_rest(client, service,
     st = service.store.snapshot()
     assert st["offers"]["call_1"]["outcome"] == "partial"
     assert fn(client, "accept_shift", {}, call_id="call_2").json()["booked"]
-    assert service.store.shift_by_id("SH036").status == "filled"
-    assert service.store.shift_by_id("SH036").end.hour == 11         # filling keeps the shortened end
+    assert service.store.shift_by_id("SH040").status == "filled"
+    assert service.store.shift_by_id("SH040").end.hour == 11         # filling keeps the shortened end
 
 
 def test_unusable_partial_time_is_a_plain_decline(client, service, dialer):
@@ -127,7 +127,7 @@ def test_unusable_partial_time_is_a_plain_decline(client, service, dialer):
     r = fn(client, "decline_shift", {"reason": "x", "available_from": "07:30"}, call_id="call_1").json()
     assert "partial_booked" not in r                                  # first half would be under 2 hours
     assert service.store.snapshot()["offers"]["call_1"]["outcome"] == "declined"
-    assert not any(s.id.startswith("SH036-P") for s in service.store.shifts())
+    assert not any(s.id.startswith("SH040-P") for s in service.store.shifts())
 
 
 def test_held_half_can_be_given_back(client, service, dialer):
@@ -141,7 +141,7 @@ def test_held_half_can_be_given_back(client, service, dialer):
     r = fn(client, "cancel_booking", {"shift_date": DAY, "start_time": "11:00"}, call_id="cx_3",
            from_number=phone).json()
     assert r["cancelled"] is True
-    assert service.store.shift_by_id("SH036-P1").status == "open"
+    assert service.store.shift_by_id("SH040-P1").status == "open"
     assert len(service.store.snapshot()["calloffs"]) == 2             # the held half got a call-off of its own
 
 
@@ -205,12 +205,12 @@ def test_people_who_did_not_answer_are_tried_once_more_before_escalating(client,
     service.policy["dispatch"]["max_offers_per_calloff"] = 100
     call_off(client)
     n = 1
-    while n < 200 and dialer.calls[-1]["agent"] != "agent_sup":
+    while n < 200 and "escalation" not in dialer.calls[-1]["meta"]:
         webhook(client, "call_ended", f"call_{n}", disconnection_reason="dial_no_answer")
         n += 1
     st = service.store.snapshot()
     co = next(iter(st["calloffs"].values()))
-    dialled = [c["meta"]["staff_id"] for c in dialer.calls if c["agent"] == "agent_out"]
+    dialled = [c["meta"]["staff_id"] for c in dialer.calls if "staff_id" in c["meta"]]
     assert co["status"] == "escalated" and co["retry_done"] is True
     assert max(dialled.count(p) for p in set(dialled)) == 2           # once more, not forever
 
@@ -219,9 +219,9 @@ def test_declined_people_are_not_called_again(client, service, dialer):
     service.policy["dispatch"]["max_offers_per_calloff"] = 100
     call_off(client)
     n = 1
-    while n < 200 and dialer.calls[-1]["agent"] != "agent_sup":
+    while n < 200 and "escalation" not in dialer.calls[-1]["meta"]:
         fn(client, "decline_shift", {"reason": "no"}, call_id=f"call_{n}")
         webhook(client, "call_ended", f"call_{n}", disconnection_reason="user_hangup")
         n += 1
-    dialled = [c["meta"]["staff_id"] for c in dialer.calls if c["agent"] == "agent_out"]
+    dialled = [c["meta"]["staff_id"] for c in dialer.calls if "staff_id" in c["meta"]]
     assert len(dialled) == len(set(dialled))

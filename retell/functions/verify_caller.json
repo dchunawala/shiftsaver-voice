@@ -12,7 +12,7 @@
       },
       "date_of_birth": {
         "type": "string",
-        "description": "The caller's date of birth in YYYY-MM-DD format"
+        "description": "The caller's date of birth in YYYY-MM-DD format; must match the employee record"
       },
       "pin": {
         "type": "string",

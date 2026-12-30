@@ -7,12 +7,14 @@ import html
 import os
 from pathlib import Path
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import pandas as pd
 import streamlit as st
 
 API = os.getenv("SHIFTSAVER_API", "http://127.0.0.1:8000")
+TZ = ZoneInfo(os.getenv("TIMEZONE", "America/New_York"))
 
 ASSETS = Path(__file__).parent / "assets"
 LOGO_B64 = base64.b64encode((ASSETS / "logo_icon.png").read_bytes()).decode()
@@ -93,6 +95,21 @@ header[data-testid="stHeader"] { background: transparent; height: 0; overflow: v
 }
 @keyframes kpi-pop { 0% { transform: scale(.94); } 60% { transform: scale(1.03); } 100% { transform: scale(1); } }
 [class*="st-key-kpi_all"] { --tone: #1d4ed8; }
+:is(.st-key-co_filters, .st-key-call_filters) { background: #cbd5e1; border: 1px solid #aebbcc; border-radius: 10px; }
+:is(.st-key-co_filters, .st-key-call_filters) [data-baseweb="input"],
+:is(.st-key-co_filters, .st-key-call_filters) [data-baseweb="select"] > div,
+:is(.st-key-co_filters, .st-key-call_filters) [data-testid="stPopover"] button { background: #dde4ed !important; border-color: #aebbcc !important; color: #1e293b !important; }
+:is(.st-key-co_filters, .st-key-call_filters) input { background: transparent !important; color: #1e293b !important; }
+:is(.st-key-co_reset, .st-key-call_reset) button,
+:is(.st-key-co_reset, .st-key-call_reset) button p { color: #334155 !important; background: transparent !important; }
+:is(.st-key-co_reset, .st-key-call_reset) button:hover { background: #b9c5d6 !important; }
+:is(.st-key-co_filters, .st-key-call_filters) [data-testid="stHorizontalBlock"] { flex-wrap: wrap; row-gap: .4rem; }
+:is(.st-key-co_filters, .st-key-call_filters) [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { min-width: 150px; }
+:is(.st-key-co_filters, .st-key-call_filters) label,
+:is(.st-key-co_filters, .st-key-call_filters) label p,
+:is(.st-key-co_filters, .st-key-call_filters) [data-testid="stWidgetLabel"] p,
+:is(.st-key-co_filters, .st-key-call_filters) [data-testid="stCheckbox"] p,
+:is(.st-key-co_filters, .st-key-call_filters) [data-testid="stMarkdownContainer"] p { color: #1e293b !important; }
 [class*="st-key-kpi_filled"] { --tone: #16a34a; }
 [class*="st-key-kpi_open"] { --tone: #d97706; }
 
@@ -308,7 +325,8 @@ def get(path):
 
 NAV_KEYS = {"calloffs": ":material/assignment: Call-offs", "calls": ":material/call: Call transcripts",
             "sms": ":material/sms: Text messages", "roster": ":material/groups: Roster",
-            "schedule": ":material/calendar_month: Schedule"}
+            "schedule": ":material/calendar_month: Schedule",
+            "latency": ":material/speed: Latency"}
 NAV = list(NAV_KEYS.values())
 st.sidebar.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
 st.sidebar.radio("Navigation", NAV, key="nav", label_visibility="collapsed")
@@ -344,28 +362,12 @@ def live():
     sms = state.get("sms_outbox", [])
     static = lambda label, val, kind="neutral": kpi(label, val, kind).replace('class="kpi ', 'class="kpi static ')
 
-    if page == NAV_KEYS["calloffs"]:
-        k_cols = st.columns(5)
-        k_cols[0].markdown(static("Total call-offs", len(calloffs), "info"), unsafe_allow_html=True)
-        k_cols[1].markdown(static("Filled", filled, "ok"), unsafe_allow_html=True)
-        k_cols[2].markdown(static("Open", open_, "warn"), unsafe_allow_html=True)
-        k_cols[3].markdown(kpi("Fill rate", rate, "ok").replace('class="kpi ', 'class="kpi static '), unsafe_allow_html=True)
-        k_cols[4].markdown(kpi("Outbound calls", len(state["offers"]), "violet").replace('class="kpi ', 'class="kpi static '),
-                           unsafe_allow_html=True)
-
-    elif page == NAV_KEYS["schedule"]:
+    if page == NAV_KEYS["schedule"]:
         open_shifts = sum(not s.get("assigned_staff_id") or s.get("status") == "open" for s in shifts.values())
         cols = st.columns(3)
         cols[0].markdown(static("Total shifts", len(shifts), "info"), unsafe_allow_html=True)
         cols[1].markdown(static("Open shifts", open_shifts, "warn"), unsafe_allow_html=True)
         cols[2].markdown(static("Fill rate", rate, "ok"), unsafe_allow_html=True)
-    elif page == NAV_KEYS["calls"]:
-        calls_all = list(state["calls"].values())
-        outb = sum(c.get("direction") == "outbound" for c in calls_all)
-        cols = st.columns(3)
-        cols[0].markdown(static("Total calls", len(calls_all), "info"), unsafe_allow_html=True)
-        cols[1].markdown(static("Outbound", outb, "violet"), unsafe_allow_html=True)
-        cols[2].markdown(static("Inbound", len(calls_all) - outb, "ok"), unsafe_allow_html=True)
     elif page == NAV_KEYS["sms"]:
         cols = st.columns(3)
         cols[0].markdown(static("Messages sent", len(sms), "info"), unsafe_allow_html=True)
@@ -399,30 +401,43 @@ def live():
         all_units = sorted({s["unit"] for s in shifts.values()})
         statuses = all_status
         def reset_filters():
-            st.session_state.update(co_emp="", co_text="", co_dates=())
+            st.session_state.update(co_emp="", co_text="", co_unit="All units",
+                                    co_range="All dates", co_from=None, co_to=None)
             for st_ in statuses:
                 st.session_state[f"co_status_{st_}"] = True
-            for u in all_units:
-                st.session_state[f"co_unit_{u}"] = True
 
-        n_units = sum(st.session_state.get(f"co_unit_{u}", True) for u in all_units)
-        f_emp, f_text, f_units, f_dates, f_reset = st.columns(
-            [1.8, 2.0, 1.2, 1.8, 0.8], vertical_alignment="bottom")
-        emp = f_emp.text_input("Employee", placeholder="Name", key="co_emp")
-        text = f_text.text_input("Search", placeholder="Role, ID, reason…", key="co_text")
-        with f_units.popover(f"Units ({n_units}/{len(all_units)})", width="stretch"):
-            sel_units = [u for u in all_units if st.checkbox(u, value=True, key=f"co_unit_{u}")]
-        dates = f_dates.date_input("Shift dates", value=(), key="co_dates", format="MM-DD-YYYY")
-        d_from = dates[0] if len(dates) > 0 else None
-        d_to = dates[1] if len(dates) > 1 else d_from
-        f_reset.button("Reset", on_click=reset_filters, key="co_reset", width="stretch")
-        s_cols = st.columns([0.8] + [1] * len(statuses) + [6], vertical_alignment="center")
-        s_cols[0].markdown("**Status**")
-        sel_status = [x for x, c in zip(statuses, s_cols[1:]) if c.checkbox(x.title(), value=True, key=f"co_status_{x}")]
+        with st.container(border=True, key="co_filters"):
+            f_emp, f_text, f_units, f_dates, _sp = st.columns([1.3, 1.5, 1.2, 1.5, 2.0], vertical_alignment="bottom")
+            emp = f_emp.text_input("Employee", placeholder="Name", key="co_emp", live=True)
+            text = f_text.text_input("Search", placeholder="Role, ID, reason…", key="co_text", live=True)
+            unit = f_units.selectbox("Unit", ["All units"] + all_units, key="co_unit", filter_mode=None)
+            range_opts = ["All dates", "Today", "Next 7 days", "Last 7 days", "This month", "Custom range"]
+            rng = f_dates.selectbox("Call-off date-time", range_opts, key="co_range")
+            today = date.today()
+            d_from = d_to = None
+            if rng == "Today":
+                d_from = d_to = today
+            elif rng == "Next 7 days":
+                d_from, d_to = today, today + timedelta(days=7)
+            elif rng == "Last 7 days":
+                d_from, d_to = today - timedelta(days=7), today
+            elif rng == "This month":
+                d_from = today.replace(day=1)
+                d_to = (d_from + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+            elif rng == "Custom range":
+                c_from, c_to, _ = st.columns([1.5, 1.5, 4])
+                d_from = c_from.date_input("From", value=None, key="co_from", format="MM/DD/YYYY")
+                d_to = c_to.date_input("To", value=None, key="co_to", format="MM/DD/YYYY")
+            st_area, rst_area = st.columns([5, 1.2], vertical_alignment="center")
+            with st_area.container(horizontal=True, horizontal_alignment="left", vertical_alignment="center", gap="small"):
+                st.markdown("**Status**")
+                sel_status = [x for x in statuses if st.checkbox(x.title(), value=True, key=f"co_status_{x}")]
+            rst_area.button("Reset filter", icon=":material/filter_alt_off:", on_click=reset_filters,
+                            key="co_reset", type="tertiary", width="stretch")
 
         def keep(co):
             sh = shifts.get(co["shift_id"], {})
-            if sh.get("unit") not in sel_units or co["status"] not in sel_status:
+            if (unit != "All units" and sh.get("unit") != unit) or co["status"] not in sel_status:
                 return False
             day = sh.get("start", "")[:10]
             if d_from and day < d_from.isoformat():
@@ -440,6 +455,15 @@ def live():
             return True
 
         shown = [c for c in calloffs if keep(c)]
+        shown_filled = sum(c["status"] == "filled" for c in shown)
+        shown_open = sum(c["status"] == "open" for c in shown)
+        shown_rate = f"{round(100 * shown_filled / len(shown))}%" if shown else "—"
+        k_cols = st.columns(4)
+        k_cols[0].markdown(static("Total call-offs", len(shown), "info"), unsafe_allow_html=True)
+        k_cols[1].markdown(static("Filled", shown_filled, "ok"), unsafe_allow_html=True)
+        k_cols[2].markdown(static("Open", shown_open, "warn"), unsafe_allow_html=True)
+        k_cols[3].markdown(static("Fill rate", shown_rate, "ok"), unsafe_allow_html=True)
+        st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
         info_col, exp_col, col_col = st.columns([6, 1.2, 1.2], vertical_alignment="center")
         info_col.caption(f"Showing {len(shown)} of {len(calloffs)} call-offs")
         expand_all = st.session_state.setdefault("co_expand", False)
@@ -448,7 +472,7 @@ def live():
         col_col.button("Collapse all", key="co_collapse_all", width="stretch",
                        on_click=lambda: st.session_state.update(co_expand=False))
         if not calloffs:
-            st.info("No call-offs yet. Phone the agent, or run: python scripts/simulate.py inbound")
+            st.info("No call-offs yet")
         elif not shown:
             st.info("No call-offs match the current filters.")
         for co in sorted(shown, key=lambda c: c["logged_at"], reverse=True):
@@ -457,6 +481,8 @@ def live():
                  st.expander(f"{sh.get('unit')} · {fmt_dt(sh.get('start', ''))} · "
                              f"called off by {name(co['called_off_by'])} · {co['status'].upper()}", expanded=expand_all):
                 st.markdown(badge(co["status"]), unsafe_allow_html=True)
+                if co.get("confirmation_code"):
+                    st.caption(f"Confirmation code given to caller: {co['confirmation_code']}")
                 if co["filled_by"]:
                     banner("ok", f"<b>Booked</b> &middot; {esc(name(co['filled_by']))}")
                 left, right = st.columns(2)
@@ -480,24 +506,111 @@ def live():
                     httpx.post(f"{API}/api/calloffs/{co['id']}/advance", timeout=10)
 
     if page == NAV_KEYS["calls"]:
-        call_q = st.text_input("Call ID", placeholder="Filter by call ID (full or partial)", key="call_q").strip().lower()
-        calls = [c for c in state["calls"].values() if call_q in c["call_id"].lower()]
-        st.caption(f"Showing {len(calls)} of {len(state['calls'])} calls")
+        def call_person(call):
+            who = name(call.get("staff_id", ""))
+            if who != "—":
+                return who
+            phone = call.get("to_number") if call.get("direction") == "outbound" else call.get("from_number")
+            return by_phone.get(phone, phone or "Unknown caller")
+
+        def call_time(call):
+            for field in ("start_timestamp", "end_timestamp"):
+                if call.get(field) is not None:
+                    return datetime.fromtimestamp(int(call[field]) / 1000, tz=TZ), field
+            if call.get("recorded_at"):
+                return datetime.fromisoformat(call["recorded_at"]).astimezone(TZ), "recorded_at"
+            return None, None
+
+        def reset_call_filters():
+            st.session_state.update(call_q="", call_caller=None, call_type="All calls",
+                                    call_range="All dates", call_from=None, call_to=None)
+
+        caller_options = [None, *sorted({call_person(call) for call in state["calls"].values()})]
+        if st.session_state.get("call_caller") not in caller_options:
+            st.session_state["call_caller"] = None
+        with st.container(border=True, key="call_filters"):
+            f_id, f_caller, f_type, f_dates = st.columns([2, 2, 1.5, 2], vertical_alignment="bottom")
+            call_q = f_id.text_input("Call ID", placeholder="Filter by call ID (full or partial)",
+                                    key="call_q", live=True).strip().lower()
+            selected_caller = f_caller.selectbox("Caller", caller_options,
+                                                format_func=lambda value: value if value is not None else "All callers",
+                                                key="call_caller", filter_mode=None)
+            call_type = f_type.selectbox("Call type", ["All calls", "Inbound calls", "Outbound calls"],
+                                        key="call_type", filter_mode=None)
+            range_opts = ["All dates", "Today", "Next 7 days", "Last 7 days", "This month", "Custom range"]
+            rng = f_dates.selectbox("Call date-time", range_opts, key="call_range", filter_mode=None)
+            today = datetime.now(TZ).date()
+            d_from = d_to = None
+            if rng == "Today":
+                d_from = d_to = today
+            elif rng == "Next 7 days":
+                d_from, d_to = today, today + timedelta(days=7)
+            elif rng == "Last 7 days":
+                d_from, d_to = today - timedelta(days=7), today
+            elif rng == "This month":
+                d_from = today.replace(day=1)
+                d_to = (d_from + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+            elif rng == "Custom range":
+                c_from, c_to = st.columns(2)
+                d_from = c_from.date_input("From", value=None, key="call_from", format="MM/DD/YYYY")
+                d_to = c_to.date_input("To", value=None, key="call_to", format="MM/DD/YYYY")
+            _, rst_area = st.columns([5, 1.2], vertical_alignment="center")
+            rst_area.button("Reset filter", icon=":material/filter_alt_off:", on_click=reset_call_filters,
+                            key="call_reset", type="tertiary", width="stretch")
+
+        invalid_range = d_from is not None and d_to is not None and d_from > d_to
+        if invalid_range:
+            st.error("From must be on or before To.")
+        calls = []
+        for call in state["calls"].values():
+            if invalid_range or call_q not in call["call_id"].lower():
+                continue
+            if call_type != "All calls" and call.get("direction", "inbound") != (
+                    "outbound" if call_type == "Outbound calls" else "inbound"):
+                continue
+            if selected_caller is not None and call_person(call) != selected_caller:
+                continue
+            timestamp, _ = call_time(call)
+            if d_from or d_to:
+                if timestamp is None:
+                    continue
+                if d_from and timestamp.date() < d_from:
+                    continue
+                if d_to and timestamp.date() > d_to:
+                    continue
+            calls.append(call)
+        outb = sum(c.get("direction") == "outbound" for c in calls)
+        cols = st.columns(3)
+        cols[0].markdown(static("Total calls", len(calls), "info"), unsafe_allow_html=True)
+        cols[1].markdown(static("Outbound", outb, "violet"), unsafe_allow_html=True)
+        cols[2].markdown(static("Inbound", len(calls) - outb, "ok"), unsafe_allow_html=True)
+        st.markdown('<div style="height:16px"></div>', unsafe_allow_html=True)
+        info_col, exp_col, col_col = st.columns([6, 1.2, 1.2], vertical_alignment="center")
+        info_col.caption(f"Showing {len(calls)} of {len(state['calls'])} calls")
+        expand_all = st.session_state.setdefault("call_expand", False)
+        exp_col.button("Expand all", key="call_expand_all", width="stretch",
+                       on_click=lambda: st.session_state.update(call_expand=True))
+        col_col.button("Collapse all", key="call_collapse_all", width="stretch",
+                       on_click=lambda: st.session_state.update(call_expand=False))
         if not state["calls"]:
             st.info("No calls recorded yet.")
-        elif not calls:
-            st.info("No calls match that call ID.")
-        for call in sorted(calls, key=lambda c: c.get("start_timestamp") or 0, reverse=True):
+        elif not calls and not invalid_range:
+            st.info("No calls match the selected filters.")
+
+        for call in sorted(calls, key=lambda c: call_time(c)[0].timestamp() if call_time(c)[0] else 0,
+                           reverse=True):
             outbound = call.get("direction") == "outbound"
-            who = name(call.get("staff_id", ""))
-            if who == "—":
-                who = by_phone.get(call.get("from_number"), call.get("from_number") or "Unknown caller")
-            ts = call.get("start_timestamp")
-            when = datetime.fromtimestamp(int(ts) / 1000).strftime("%m-%d-%Y %H:%M") if ts else "—"
+            who = call_person(call)
+            timestamp, field = call_time(call)
+            time_label = {"start_timestamp": "Started", "end_timestamp": "Ended",
+                          "recorded_at": "Recorded"}.get(field, "")
+            when = f"{time_label}: {timestamp:%m-%d-%Y %I:%M:%S %p %Z}" if timestamp else "Time not recorded"
             outcome = (call.get("disconnection_reason") or call.get("call_status") or "").replace("_", " ")
             label = f"{'Outbound to' if outbound else 'Inbound from'} {who} · {when} · {outcome} · {call['call_id']}"
-            with st.container(key=f"call_{'out' if outbound else 'in'}_{call['call_id']}"), st.expander(label):
+            with st.container(key=f"call_{'out' if outbound else 'in'}_{call['call_id']}"), \
+                 st.expander(label, expanded=expand_all):
                 st.caption(f"Call ID: {call['call_id']}  ·  Voicemail: {call.get('in_voicemail')}")
+                st.caption(when)
                 if call.get("summary"):
                     st.write(call["summary"])
                 st.text(call.get("transcript") or "(no transcript yet)")
@@ -507,7 +620,7 @@ def live():
         units = sorted({u for us in roster["units"] for u in us})
         f1, f2 = st.columns([1, 2])
         unit = f1.selectbox("Unit", ["All"] + units, key="roster_unit")
-        query = f2.text_input("Search", placeholder="Name, role or certification", key="roster_q")
+        query = f2.text_input("Search", placeholder="Name, role or certification", key="roster_q", live=True)
         if unit != "All":
             roster = roster[roster["units"].apply(lambda us: unit in us)]
         if query:
@@ -519,6 +632,29 @@ def live():
                 columns={"id": "Employee ID", "first_name": "First Name", "last_name": "Last Name", "role": "Role",
                          "certifications": "Certifications", "units": "Units", "status": "Status", "notes": "Notes"}),
             hide_index=True, width="stretch")
+
+    if page == NAV_KEYS["latency"]:
+        lat = get("/api/latency")
+        if lat["functions"]:
+            f = pd.DataFrame(lat["functions"])
+            g = f.groupby("function")["duration_ms"]
+            summary = pd.DataFrame({"Calls": g.count(), "p50 (ms)": g.quantile(.5).round(1),
+                                    "p95 (ms)": g.quantile(.95).round(1), "Max (ms)": g.max().round(1)})
+            st.caption("Backend time per mid-call function (excludes network and voice).")
+            st.dataframe(summary, width="stretch")
+        else:
+            st.info("No function calls logged yet.")
+        rows = []
+        for c in lat["calls"]:
+            l = c.get("latency") or {}
+            rows.append({"Call": c.get("call_id"), "Direction": c.get("direction"),
+                         "End-to-end p50 (ms)": (l.get("e2e") or {}).get("p50"),
+                         "End-to-end p95 (ms)": (l.get("e2e") or {}).get("p95"),
+                         "LLM p50 (ms)": (l.get("llm") or {}).get("p50"),
+                         "TTS p50 (ms)": (l.get("tts") or {}).get("p50")})
+        if rows:
+            st.caption("Voice latency reported by Retell for each finished call.")
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
 live()

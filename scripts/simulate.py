@@ -37,7 +37,11 @@ def webhook(event, call_id, **extra):
 
 
 def maria():
-    return next(s for s in json.loads((DATA / "staff.json").read_text()) if s["id"] == "S001")
+    m = next(s for s in json.loads((DATA / "staff.json").read_text()) if s["id"] == "S001")
+    local = DATA / "staff.local.json"  # same override the server applies
+    if local.exists():
+        m["phone"] = json.loads(local.read_text()).get("S001", m["phone"])
+    return m
 
 
 def inbound():
