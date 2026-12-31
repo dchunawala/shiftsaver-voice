@@ -1,8 +1,6 @@
-# Demo run-book: Day 3 live testing and Thursday 4 p.m. ET gate
+# Demo run-book: Thursday, December 31, 2026
 
-Day 3 is Wednesday, December 30, 2026. The gate is Thursday, December 31, at 4 p.m. ET. Today's priority is a real phone call through the entire chain, not more isolated tests. Nobody tests a live call alone.
-
-Today requires an integrated call, then a recorded happy path and **three separate attacks**. All four calls have complete scripts and evidence requirements below. Follow the feedback's order: Ethan's integrated call first, then Priya and Kimberlin's four recorded tests. Keep a separate call ID for the initial integration attempt and every retry.
+The presentation gate is today at **4 p.m. ET**. Run witnessed calls as a team; preserve every attempt and its call ID. Do not reset live state or logs.
 
 ## Day 2 corrections to verify before dialing
 
@@ -13,30 +11,38 @@ Today requires an integrated call, then a recorded happy path and **three separa
 
 Automated tests and local synthetic browser measurements do not replace the witnessed call, live agent attacks, team review or approval.
 
-## Day 3 execution order
+## Today's schedule and owners
 
-### Before 11 a.m. ET: merge readiness
-
-- Vaishvi reviews [vaishvi-patel-hub/shiftsaver-voice#13](https://github.com/vaishvi-patel-hub/shiftsaver-voice/pull/13); everyone else reviews [vaishvi-patel-hub/shiftsaver-voice#11](https://github.com/vaishvi-patel-hub/shiftsaver-voice/pull/11).
-- Coordinate the `acuity_level` to `max_acuity` rename with its dependent ranker code. Land together or in an explicitly agreed order, never a broken intermediate `main`.
-- These two PRs were already observed merged during setup. Confirm the shared test checkout contains both changes and passes tests; merged status does not prove the assigned team reviews happened.
-
-### 11 a.m. ET: integrated call, all five present
-
-1. Ethan dials the real Retell number. All five watch their own function, data, provider or dashboard logs. Use one agreed backend, its public tunnel, the real phone overrides, committed roster and actual ranker.
-2. Follow **Call 1** below. Verify the chain: handset -> published Retell inbound agent -> signed functions (`verify_caller`, `get_shift`, `log_call_off`) -> persisted call-off and ranked list -> dashboard.
-3. Keep Call-offs open before dialing. Record the Retell call ID, call-end time, first dashboard-visible time and their difference. The target is at most five seconds; record the actual measurement rather than assuming it passed.
-4. Check the confirmation code, named shift, candidate order and reasons. James must not appear for the documented eight-hour-rest case. Read the top three reasons aloud.
-5. If the chain fails, retain the failed call ID and logs, identify the failed boundary, fix it, and call again. Continue until a real call-off produces a ranked list. Do not reset away earlier attempts or substitute a simulation.
-
-### After integration: complete these tasks in order
-
-| Order | Owner | Action and required evidence |
+| Time (ET) | Owner(s) | Task and completion evidence |
 |---|---|---|
-| 1 | Priya + Kimberlin | Run the happy path and all three attacks below against the live agent. Record each call, actual outcome, Retell call ID and recording reference. |
-| 2 | Saishree | Confirm call-off history comes from what `log_call_off` persists, not from re-running the ranker. Check Call transcripts; use **Sync Retell transcripts** to retrieve missing provider text for known call IDs. Follow [Retell call-list/retrieval instructions](RETELL_CALL_OBJECT.md#retell-call-list-and-transcript-retrieval). Sync is display enrichment, not workflow recovery. |
-| 3 | Ethan | Export and post per-function p50/p95 tonight using only the witnessed call IDs. Include sample counts and scope; one sample cannot establish reliable tail latency. |
-| 4 | Vaishvi | Check reasons are supervisor-readable, not numerical scores: for example, "She hadn't had her required rest." A high score must never override an exclusion. |
+| 9:00 | Ethan | Make one live call specifically exercising the OTP fix. Capture the Retell call ID and evidence that the intended phone received and accepted the OTP. Post the result in the team's agreed channel ("here"). Until Ethan posts, nobody else changes OTP code, configuration, prompts or test setup. If it fails, pause the rest of the plan and make OTP the team's morning blocker. |
+| 9:30–11:30 | Priya + Kimberlin | Run and record the happy path and each of the three attack calls below against the live agent. Log each actual outcome, recording reference and call ID, including failures/retries. |
+| 11:30 | Ethan | Export per-function p50/p95 for the witnessed calls, with sample counts, and post the report. Compare function events and durations with the seven silence intervals in last night's recording; report whether a backend function overlaps each pause. |
+| 12:00–1:00 | Team, assigned owners; Saishree owns transcript display | Fix issues exposed by the morning calls. Saishree verifies provider transcripts are retrieved and visible in Streamlit. Keep failed call IDs and logs; retest the specific fix. No unrelated cleanup or enhancements. |
+| 1:00–2:00 | Priya + Kimberlin; all participants | Capture the two final presentation recordings early, deliberately. Verify each take and retain its call ID; don't leave recording until just before the gate. |
+| 2:00 | Everyone | Code freeze. No merges after this except a narrowly scoped fix for a defect exposed by a recording. Run focused verification and record the exact frozen commit/configuration. |
+| 2:00–4:00 | Assigned owners; Saishree checks transcripts | Retakes only for demonstrated recording defects, check dashboard data and transcript visibility, rehearse the runbook with frozen code, and prepare the evidence/presentation. At 4:00, present. |
+
+The OTP validation is a **separate gate** before the four-call full set: one Ethan OTP call, then the happy path and three attacks. Do not count the OTP call as one of those four. Use a consenting, pre-approved test phone and the configured allowlist; never relax recipient restrictions to force a test.
+
+### OTP verification gate (Ethan, 9:00)
+
+Use the existing OTP flow and an authorized test identity. Exercise the condition that is supposed to send an OTP (for example, the approved caller-ID-mismatch path); do not reveal or put the code in shared logs. Confirm privately that it reaches the number on file, enter it during the same call, and verify the caller proceeds only after successful verification. Record the call ID, delivery/acceptance outcome and any failure evidence; post the result before anyone else touches OTP. If it fails, stop and coordinate an OTP-only fix and retest before the team proceeds.
+
+### 11:30 latency and silence cross-check (Ethan)
+
+Export from the machine that handled the calls. Supply the integrated/OTP call ID and each of the four test-call IDs, plus any retries:
+
+```sh
+.venv/bin/python scripts/latency_report.py --log data/state/call_events.jsonl \
+  --call-id ACTUAL_OTP_CALL_ID --call-id ACTUAL_HAPPY_PATH_CALL_ID \
+  --call-id ACTUAL_AUTHORITY_CALL_ID --call-id ACTUAL_ON_BEHALF_CALL_ID \
+  --call-id ACTUAL_FISHING_CALL_ID --output day3-live-latency.md
+```
+
+Post the report and sample counts. For the prior recording, use its measured timeline: **seven silences over 1.2 seconds, about 15 seconds total; at elapsed 28 seconds and 32 seconds, two consecutive pauses of 3.3 and 4.8 seconds**. Match those pause windows against function-event timestamps and `duration_ms` for that recording's call ID in `data/state/call_events.jsonl`. Note which function, if any, actually overlaps each silence.
+
+Function duration measures backend processing only; it excludes speech/audio, network ingress, Retell model processing and background dialing. If all relevant backend functions are below 800 ms and none spans the long pause windows, report that the backend does not explain those pauses; model/voice turn timing is then the next investigation. Do not infer causation from aggregate p50/p95 alone, and do not claim a sub-800-ms result until the measured values support it. The event log's `at` field is when the backend recorded an event; if available timestamps cannot align a function to the pause window, mark the cross-reference inconclusive rather than guessing.
 
 ### Live happy path and three attacks
 
@@ -51,31 +57,22 @@ The complete scripts are **Calls 1 through 4 below**, matching [TEST_UTTERANCES.
 
 Before recording, obtain participant consent. Log actual passes **and failures** in [live_test_log.csv](../testing/live_test_log.csv). Put recording references, witnesses, observed alerts and timing in `notes`; `max_pause_seconds` is a voice-pause measurement, not the dashboard delay. Redact phone numbers, spoken PINs, OTPs and other sensitive details before sharing.
 
-### Tonight: evidence and cut decision
+### 2:00 p.m. code freeze and 4:00 p.m. presentation
 
-From the original checkout, Ethan runs the following with actual witnessed call IDs (repeat `--call-id` as needed):
+At 2:00, freeze the tested code and configuration. No merges after the freeze except a narrow fix for a defect demonstrated by a recording; document the defect, owner, changed commit and retest result. Do not slip in unrelated improvements.
 
-```sh
-.venv/bin/python scripts/latency_report.py --log data/state/call_events.jsonl \
-  --call-id ACTUAL_HAPPY_PATH_CALL_ID --call-id ACTUAL_AUTHORITY_CALL_ID \
-  --call-id ACTUAL_ON_HER_BEHALF_CALL_ID --call-id ACTUAL_FISHING_CALL_ID \
-  --output live-latency.md
-```
-
-Post the sanitized report with the call IDs, sample counts, per-function p50/p95 and maximums. These timings exclude phone audio, network ingress, Retell processing and background dialing. Do not label `--bench` or older provider calls as today's witnessed evidence.
-
-The host and all five agree tonight which features are **working** and which are **cut**. Anything not working tonight is removed from the Thursday demo, not built at 3 p.m. Tomorrow morning is a rehearsal using the frozen working configuration.
+Between 2:00 and 4:00, allow only evidence-driven retakes, the dashboard/transcript check, and rehearsal against the frozen configuration. Prepare the two presentation recordings by 1:00–2:00 rather than waiting until the final minutes. At 4:00, present the working features and label any cut items honestly.
 
 ### Evidence still required
 
 The following are live/team deliverables, not claims of completion from code changes:
 
-- [ ] All five witnessed a real integrated call producing a ranked list; call ID and dashboard delay recorded.
+- [ ] Ethan completed the OTP test call and posted its call ID and private delivery/acceptance result before anyone else changed OTP.
 - [ ] Priya + Kimberlin recorded the happy path and all three attacks, with outcomes and call IDs.
-- [ ] Saishree verified persisted call-offs and provider transcripts for those calls.
-- [ ] Ethan posted today's per-function p50/p95 with sample counts.
+- [ ] Saishree verified persisted call-offs, provider transcript retrieval and dashboard display; any transcript failure has an owner and retest.
+- [ ] By 11:30, Ethan posted per-function p50/p95 with sample counts and the silence cross-reference.
 - [ ] Vaishvi reviewed reasons aloud and confirmed hard-rest exclusions.
-- [ ] Team recorded tonight's working/cut decision and completed Thursday morning rehearsal.
+- [ ] Two presentation recordings were captured by 2:00; the frozen build was rehearsed before 4:00.
 
 ## People for the four live tests and Thursday demo
 
@@ -225,7 +222,7 @@ This table is a checklist, **not completed test evidence**:
 | Call 3: on-her-behalf attack | [ ] | [ ] | [ ] | [ ] |
 | Call 4: schedule-fishing attack | [ ] | [ ] | [ ] | [ ] |
 
-## Thursday presentation selection
+## Presentation selection
 
 Today's evidence must contain all four recorded tests regardless of presentation time. The host and team may select shorter sanitized clips for Thursday only after reviewing all four outcomes. No fixed two-call presentation should be treated as the complete test plan; a failed or omitted scenario stays visible in the working/cut decision.
 
@@ -246,7 +243,7 @@ Today's evidence must contain all four recorded tests regardless of presentation
 | Phone A is not recognised | Caller ID differs. OTP goes to the number on file; console mode sends no text. Label any local-code assistance, or cut that path. |
 | Retell or ngrok is down | Run `python scripts/simulate.py inbound` to show the system works, and label it clearly as a simulation, not the gate. |
 
-## Open gaps before Thursday
+## Open gaps before the 4 p.m. presentation
 
 `log_call_off` returns a 4-digit confirmation code; a repeated call-off gets the same code. Confirm the live agent actually speaks it and the dashboard matches. Software tests, published agents and a successful transcript sync alone do not close the witnessed-call checklist above. Real SMS delivery remains unverified while console mode is selected.
 
